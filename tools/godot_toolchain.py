@@ -4,6 +4,9 @@ from pathlib import Path
 import re
 
 VERSION = "4.8.0"
+# Official windows_release_x86_64.exe. Verified against the template used by
+# Windows qualification run 50277865090 and the release archive independently.
+WINDOWS_TEMPLATE_SHA256 = "582330ed96d4981bc408e6db5cf2c46033c5e46c43254f229a6ab1ee1711f9eb"
 RELEASE = VERSION.removesuffix(".0")
 
 

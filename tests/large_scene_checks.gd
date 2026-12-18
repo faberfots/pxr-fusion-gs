@@ -14,6 +14,8 @@ func run() -> void:
 	var viewer: GaussianSplattingViewer = scene.get_node("GaussianSplattingViewer")
 	viewer.config = GaussianSplattingConfig.new()
 	viewer.config.apply_preset(GaussianSplattingConfig.QualityPreset.HIGH)
+	if args.has("profile-source"):
+		viewer.config.loading_cache_enabled=false
 	scene.get_node("DemoUIController").show_ui = false
 	root.add_child(scene)
 	# Keep off-screen qualification independent of live desktop input.
@@ -49,6 +51,8 @@ func run() -> void:
 	while Time.get_ticks_msec() - settle < 3000: await process_frame
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png("user://bali-main-review.png")
+	if args.has("profile-source") or args.has("profile-cache"):
+		await profile_view(viewer)
 	if args.size()>2 and args[2]=="sky":
 		var sky:=viewer.atmosphere.sky
 		var original:=GSSkySettings.snapshot(sky)
@@ -130,6 +134,45 @@ func run() -> void:
 	await process_frame
 	print("LARGE SCENE COMPLETE: ", failures.size(), " failures")
 	quit(0 if failures.is_empty() else 1)
+# Fixed, reversible motion for repeatable viewport checks. Pixel readback happens
+# only after the measured frames and never participates in the load timer.
+func profile_view(viewer:GaussianSplattingViewer)->void:
+	var camera:=viewer.get_camera()
+	viewer.set_camera_blocker("benchmark",true)
+	var home:=camera.global_transform
+	var initial:=viewer.total_splats_to_load
+	var frames:=PackedFloat64Array()
+	var stable:=true
+	var started:=Time.get_ticks_usec()
+	for i in range(132):
+		var pose:=home
+		pose.origin+=home.basis.x*(0.25*sin(TAU*float(i+1)/132.0))
+		camera.global_transform=pose
+		await RenderingServer.frame_post_draw
+		var now:=Time.get_ticks_usec()
+		if i>=12:frames.append((now-started)/1000.0)
+		var stats:=viewer.rasterizer.get_stats()
+		if stable and (not camera.global_transform.is_equal_approx(pose) or stats.get("effective_scale",1.0)!=1.0):
+			print("PROFILE MISMATCH ",i," ",pose.origin," ",camera.global_position," ",stats.get("effective_scale"))
+		stable=stable and not stats.sort_overflow and stats.get("effective_scale",1.0)==1.0
+		stable=stable and viewer.total_splats_to_load==initial and not viewer.is_loading() and camera.global_transform.is_equal_approx(pose)
+		started=now
+	viewer.camera_controller.set_camera_transform(home)
+	viewer.set_camera_blocker("benchmark",false)
+	for i in range(8):await RenderingServer.frame_post_draw
+	var image:=root.get_texture().get_image()
+	var samples:=PackedStringArray()
+	for y in [0.38,0.51,0.66]:
+		for x in [0.30,0.47,0.61]:
+			samples.append(image.get_pixel(int(image.get_width()*x),int(image.get_height()*y)).to_html(false))
+	frames.sort()
+	check(stable and camera.global_transform.is_equal_approx(home),"fixed camera path keeps every Gaussian resident without overflow")
+	print("LARGE FRAME PROFILE ",JSON.stringify({
+		"frames":frames.size(),"median_ms":(frames[59]+frames[60])*0.5,
+		"p95_ms":frames[113],"max_ms":frames[-1],"pixels":samples,
+		"peak_tracked_gpu_bytes":viewer.get_stats().get("peak",0),
+		"prepared_cache_enabled":viewer.config.loading_cache_enabled
+	}))
 func palette_matches(viewer: GaussianSplattingViewer, model: GaussianSplat) -> bool:
 	var id: int = viewer._node_to_instance_id[model]
 	var bytes: PackedByteArray = viewer.rasterizer._sync(func(): return viewer.rasterizer.context.device.buffer_get_data(viewer.rasterizer.descriptors.instance_transforms.rid, id * 64, 64))

@@ -44,6 +44,8 @@ The portable local model tree now contains MobileSAM, the verified SAM3 pack and
 
 ## Qualification
 
+See [Godot 4.8 desktop qualification](docs/QUALIFICATION_48.md) for controlled load trials, adaptive rendering, Cortex session controls, production packaging and the offline resource check.
+
 Run `python tools/run_checks.py --godot PATH_TO_GODOT` for isolated CPU checks. Add `--gpu --script res://tests/gpu_checks.gd` for compute checks. See the implementation guide for lifecycle, rendering, spatial and export checks.
 
 The [MIT licence](LICENSE) retains Ethan Truong's original copyright and credits POLYGONICS SAS for its owned original additions and modifications. Third-party software, models, fonts and artwork retain their respective terms. [Credits](CREDITS.md) and [full notices](THIRD_PARTY_NOTICES.txt) are generated from [dependency-inventory.json](docs/dependency-inventory.json); unresolved redistribution questions remain explicit. Historical upstream performance figures are not benchmarks for this revision.

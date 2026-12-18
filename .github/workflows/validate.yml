@@ -26,6 +26,7 @@ jobs:
         if: matrix.suite == 'renderer'
         run: |
           python tools/check_source.py
+          python tools/test_release_checks.py
           python tools/audit_status.py --check
           python tools/generate_credits.py --check
       - name: Import isolated project and check core
@@ -149,6 +150,8 @@ jobs:
         with:
           path: .native-cache/onnxruntime-win-x64-*.zip
           key: onnx-win-x64-${{ hashFiles('rust/spatial_ml/models/manifest.json') }}
+      - name: Check offline transfer and package integrity gates
+        run: python tools/test_release_checks.py
       - name: Reproduce native runtime and build
         run: python tools/setup_native_ml.py --build
       - name: Real GDScript native inference
@@ -161,15 +164,21 @@ jobs:
           $template = Join-Path $env:APPDATA "Godot/export_templates/$env:GODOT_TEMPLATE_DIR/windows_release_x86_64.exe"
           if (-not (Test-Path -LiteralPath $template)) { throw 'Official release template missing' }
           $engine = (Get-Command godot).Source
-          python tools/package_candidate.py --godot $engine --engine $template --engine-kind release-template --output build/ci-release
+          python tools/package_candidate.py --godot $engine --engine $template --engine-kind release-template --production --output build/ci-release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/check_packaged_startup.py --package build/ci-release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/package_integrity.py --package build/ci-release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/package_candidate.py --godot $engine --engine $template --engine-kind release-template --qualification --output build/ci-qa
       - name: Upload release qualification evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: windows-release-qualification
           path: |
-            build/ci-release/*.log
+            build/ci-release-*.log
             build/ci-release/*receipt.json
+            build/ci-qa/*.log
+            build/ci-qa/*receipt.json
           retention-days: 14

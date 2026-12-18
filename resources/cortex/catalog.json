@@ -357,6 +357,48 @@
       "sha256": "ced8482efac76c5f24398b97a6fe1662109038ec3b880686fd7c7c8f22bc5d99"
     }
   },
+  "delivery_files": [
+    {
+      "path": "runtimes/onnxruntime/1.23.2/windows-x86_64/onnxruntime_providers_shared.dll",
+      "bytes": 22088,
+      "sha256": "a2b3a50956aa75a9879c8472bc7df4f7a8072bcd2db19a1b7d988e7688f293ef"
+    },
+    {
+      "path": "models/language/qwen3/1.7b-q8_0/LICENSE.txt",
+      "bytes": 11544,
+      "sha256": "5de36594c10839788a8c589443a8ef9d8b8d17c65a1b5807206ae037fc36c6bd"
+    },
+    {
+      "path": "models/segmentation/mobilesam/vit_t/LICENSE-MobileSAM.txt",
+      "bytes": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    {
+      "path": "models/segmentation/sam3/vit_h_20260220/LICENSE.txt",
+      "bytes": 7353,
+      "sha256": "4dea99bfaa016e21bc860d73f344236bd1e5c4977d1a9a8fd32f822b500ae1be"
+    },
+    {
+      "path": "runtimes/onnxruntime/1.23.2/windows-x86_64/LICENSE-ONNXRuntime.txt",
+      "bytes": 1094,
+      "sha256": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"
+    },
+    {
+      "path": "runtimes/onnxruntime/1.23.2/windows-x86_64/Microsoft-Redist.txt",
+      "bytes": 187,
+      "sha256": "da53b097e02b08e0fc69706102a60bc384fe756426ae4dc4a855e96f95cb2b9c"
+    },
+    {
+      "path": "runtimes/onnxruntime/1.23.2/windows-x86_64/Microsoft-ThirdPartyNotices.txt",
+      "bytes": 7043986,
+      "sha256": "782815bd1256f9ad798211eee4b0e574ddd113bd07700c6921ab25c591fbcda7"
+    },
+    {
+      "path": "runtimes/onnxruntime/1.23.2/windows-x86_64/ThirdPartyNotices.txt",
+      "bytes": 333022,
+      "sha256": "e00f828e0a33de591a355ae6606d2625f5758da7d2c844db7821c9dd3e3647b6"
+    }
+  ],
   "microsoft_crt": {
     "version": "14.44.35112",
     "source": "Visual Studio 2022 Community VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT",
