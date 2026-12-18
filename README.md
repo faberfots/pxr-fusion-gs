@@ -2,13 +2,13 @@
 
 PXRFusion is developed by **POLYGONICS SAS**, building on **[GodotGaussianSplatting](https://github.com/2Retr0/GodotGaussianSplatting) by Ethan Truong (2Retr0)**. The original Gaussian splatting implementation is retained and extended under MIT. Runtime transform tools use **[Gizmo3D](https://github.com/chrisizeful/Gizmo3D) by Christopher Charbonneau (chrisizeful)**, derived from Godot Engine editor code. See [credits](CREDITS.md), [retained notices](THIRD_PARTY_NOTICES.txt) and [attribution policy](docs/ATTRIBUTION.md).
 
-Godot 4.7 compute renderer for Gaussian PLY and versioned `.gsres` assets, with model transforms, scene management, asynchronous picking, optional cloud analysis and a separate SpatialOS point-cloud pipeline.
+Godot 4.8 compute renderer for Gaussian PLY and versioned `.gsres` assets, with model transforms, scene management, asynchronous picking, optional cloud analysis and a separate SpatialOS point-cloud pipeline.
 
 **Mixed scenes:** import native GLB/glTF models beside GS, then select and edit either with the existing gizmo and numeric controls. Save exact mixed compositions as `.pxrscene`; **Include asset files** creates an adjacent portable bundle. See [mixed-scene usage and limits](docs/MIXED_SCENES.md).
 
 **Mutual GS/mesh occlusion:** a GLB can hide behind a scanned GS tree, with its exposed parts still visible. Opaque GLBs also hide GS behind them. This is a supported hybrid-scene feature in perspective and orthographic views, using Gaussian opacity and native depth.
 
-Open `project.godot` in Godot **4.7.2** and use Forward+ with Vulkan. The qualified local device is an NVIDIA RTX 4070 Laptop GPU on Windows. Earlier 4.6.2 records remain historical evidence. Compatibility rendering, XR, other operating systems and other GPU vendors have not been qualified locally.
+Open `project.godot` in Godot **4.8 stable** and use Forward+ with Vulkan. The [toolchain pin](tools/godot_toolchain.py) supplies CI with a matching editor and export template version. Local rendering checks use an NVIDIA RTX 4070 Laptop GPU on Windows. Earlier release evidence applies to its recorded build. Compatibility rendering, XR, other operating systems and other GPU vendors have not been qualified locally.
 
 The complete finding-by-finding implementation status is in [REMEDIATION_STATUS.md](docs/audit/REMEDIATION_STATUS.md). It is generated from [remediation-status.json](docs/audit/remediation-status.json). Current architecture and validation commands are in [IMPLEMENTATION.md](docs/IMPLEMENTATION.md). Historical upstream descriptions and attribution remain in [the archive](docs/archive/upstream-README.md).
 

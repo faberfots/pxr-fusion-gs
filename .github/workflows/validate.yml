@@ -9,14 +9,15 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - uses: chickensoft-games/setup-godot@v2
-        with:
-          version: 4.7.2
-          use-dotnet: false
-          include-templates: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python tools/godot_toolchain.py
+      - uses: chickensoft-games/setup-godot@v2
+        with:
+          version: ${{ env.GODOT_VERSION }}
+          use-dotnet: false
+          include-templates: false
       - name: Source and report integrity
         run: |
           python tools/check_source.py
@@ -38,6 +39,7 @@ jobs:
         run: |
           export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -iname '*lvp*' | head -1)"
           test -n "$VK_ICD_FILENAMES"
+          xvfb-run -a python tools/run_checks.py --godot godot --main-smoke --skip-native --gpu --resolution 1142x648 --timeout 300
           for suite in startup_checks camera_lifecycle_checks gpu_checks lifecycle_checks rendering_checks migration_recovery_checks spatial_checks selection_color_checks color_transform_checks studio_checks hybrid_checks shadow_checks; do
             xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --timeout 300 --script "res://tests/$suite.gd"
           done
@@ -98,9 +100,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python tools/godot_toolchain.py
       - uses: chickensoft-games/setup-godot@v2
         with:
-          version: 4.6.2
+          version: ${{ env.GODOT_VERSION }}
           use-dotnet: false
           include-templates: true
       - uses: dtolnay/rust-toolchain@stable
@@ -117,6 +120,11 @@ jobs:
         env:
           MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
         run: 'Join-Path $env:MSYS2_LOCATION "mingw64/bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append'
+      - name: Cache pinned ONNX archive
+        uses: actions/cache@v4
+        with:
+          path: .native-cache/onnxruntime-win-x64-*.zip
+          key: onnx-win-x64-${{ hashFiles('rust/spatial_ml/models/manifest.json') }}
       - name: Reproduce native runtime and build
         run: python tools/setup_native_ml.py --build
       - name: Real GDScript native inference
@@ -126,7 +134,7 @@ jobs:
       - name: Package and start the official optimized Windows template
         shell: pwsh
         run: |
-          $template = Join-Path $env:APPDATA 'Godot/export_templates/4.6.2.stable/windows_release_x86_64.exe'
+          $template = Join-Path $env:APPDATA "Godot/export_templates/$env:GODOT_TEMPLATE_DIR/windows_release_x86_64.exe"
           if (-not (Test-Path -LiteralPath $template)) { throw 'Official release template missing' }
           $engine = (Get-Command godot).Source
           python tools/package_candidate.py --godot $engine --engine $template --engine-kind release-template --output build/ci-release

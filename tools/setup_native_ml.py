@@ -1,6 +1,6 @@
 """Reproduce the verified Windows CPU inference artifacts from pinned upstream data."""
 from pathlib import Path
-import argparse,hashlib,json,shutil,subprocess,sys,time,urllib.request,venv,zipfile
+import argparse,hashlib,http.client,json,shutil,subprocess,sys,time,urllib.error,urllib.request,venv,zipfile
 ROOT=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser()
 parser.add_argument('--cache',type=Path,default=ROOT/'.native-cache')
@@ -19,10 +19,21 @@ def fetch(url,path,expected):
  if path.exists() and sha(path)==expected:return
  path.parent.mkdir(parents=True,exist_ok=True)
  temporary=path.with_name(path.name+'.part')
- with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'GS-native-setup'}),timeout=60) as response,temporary.open('wb') as output:
-  while data:=response.read(1048576):output.write(data)
- if sha(temporary)!=expected:raise RuntimeError('Upstream checksum mismatch: '+path.name)
- temporary.replace(path)
+ request=urllib.request.Request(url,headers={'User-Agent':'GS-native-setup'})
+ for attempt in range(1,4):
+  try:
+   with urllib.request.urlopen(request,timeout=60) as response,temporary.open('wb') as output:
+    while data:=response.read(1048576):output.write(data)
+   if sha(temporary)!=expected:raise RuntimeError('Upstream checksum mismatch: '+path.name)
+   temporary.replace(path)
+   return
+  except (urllib.error.URLError,TimeoutError,ConnectionError,http.client.IncompleteRead) as error:
+   status=getattr(error,'code',None)
+   print(f'{path.name} attempt {attempt}/3 failed ({status or type(error).__name__})',file=sys.stderr)
+   if attempt==3 or (status and status not in (408,429,500,502,503,504)):raise
+   time.sleep(2**attempt)
+  finally:
+   temporary.unlink(missing_ok=True)
 def local(key):return ROOT/manifest['artifacts'][key]['path'].removeprefix('res://')
 if any(not local(k).exists() or sha(local(k))!=manifest['artifacts'][k]['sha256'] for k in ['encoder','decoder']):
  source=cache/'source'
@@ -34,7 +45,7 @@ if any(not local(k).exists() or sha(local(k))!=manifest['artifacts'][k]['sha256'
  subprocess.check_call([str(python),str(ROOT/'tools/export_native_ml.py'),'--source',str(source),'--output',str(ROOT/'rust/spatial_ml/models')])
  for key in ['encoder','decoder']:
   if sha(local(key))!=manifest['artifacts'][key]['sha256']:raise RuntimeError('Export differs from the qualified artifact: '+key)
-archive=cache/'onnxruntime-win-x64-1.23.2.zip'
+archive=cache/Path(manifest['runtime_archive']['url']).name
 fetch(manifest['runtime_archive']['url'],archive,manifest['runtime_archive']['sha256'])
 with zipfile.ZipFile(archive) as source:
  for entry in ['lib/onnxruntime.dll','lib/onnxruntime_providers_shared.dll','LICENSE','ThirdPartyNotices.txt']:
