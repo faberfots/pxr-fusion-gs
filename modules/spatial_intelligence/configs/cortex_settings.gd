@@ -66,6 +66,8 @@ func analysis_profile()->Dictionary:
 		result.credential_source="none";result.environment="";result.vision=false;result.include_image=false;result.scope=preset.scope
 		result.max_tokens=mini(int(result.max_tokens),512)
 	if preset.kind in ["private","connected"]:result.tools=false
+	# A full viewport can reveal every other asset, even with no metadata.
+	if result.scope=="selected":result.include_image=false
 	return result
 func snapshot()->Dictionary:return _document.duplicate(true)
 func active()->Dictionary:

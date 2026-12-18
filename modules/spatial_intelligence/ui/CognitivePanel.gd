@@ -90,10 +90,8 @@ func _ready()->void:
 	%CredentialSource.item_selected.connect(func(_index):_credential_controls())
 	%RevealSecret.toggled.connect(func(enabled):%SecretInput.secret=not enabled)
 	%SecretInput.focus_exited.connect(func():%RevealSecret.set_pressed_no_signal(false);%SecretInput.secret=true)
-	%VisionCapability.toggled.connect(func(enabled):
-		%IncludeImage.disabled=not enabled
-		if not enabled:%IncludeImage.button_pressed=false
-	)
+	%VisionCapability.toggled.connect(func(_enabled):_sync_picture_option())
+	%ContextScope.item_selected.connect(func(_index):_sync_picture_option())
 	%DiscoveredModels.item_selected.connect(func(index):
 		if index>0:%ModelName.text=%DiscoveredModels.get_item_text(index)
 	)
@@ -172,12 +170,22 @@ func _ready()->void:
 	_sync_settings();_segmentation_activity(false);_render_chats()
 func _sync_composer_visibility()->void:
 	%AskComposer.visible=%WorkspaceTabs.current_tab==0
+func _sync_picture_option()->void:
+	var restricted:bool=%ContextScope.selected==1
+	%IncludeImage.disabled=restricted or not %VisionCapability.button_pressed
+	if %IncludeImage.disabled:%IncludeImage.set_pressed_no_signal(false)
+	%IncludeImage.tooltip_text="Selected models only excludes the full picture." if restricted else "Share the current camera view with this assistant."
+
 func _sync_sharing_summary()->void:
-	var profile:=SIConfig.settings().analysis_profile()
+	var profile:Dictionary=brain.request_profile()
 	var private:=CortexPresets.kind(SIConfig.settings().experience().preset)=="private"
 	var summary:String="Private · read-only" if private else str(profile.name)+" · "+("sharing allowed" if brain.policy.allows_connection(profile) else "sharing off")
 	%SharingToggle.text=("▾ " if %SharingToggle.button_pressed else "▸ ")+"Assistant & sharing · "+summary
-	%SharingToggle.tooltip_text="Choose the assistant, review picture sharing and manage permissions. "+summary
+	var scope:="Selected models in view" if profile.scope=="selected" else "Scene in view and spatial context"
+	var details:=PackedStringArray([scope,"full picture" if profile.include_image else "no picture","camera and selection allowed" if profile.tools else "read-only"])
+	%VisionLabel.text=" · ".join(details)
+	%VisionPreview.visible=profile.include_image and vision_preview.texture!=null
+	%SharingToggle.tooltip_text=summary+"\n"+%VisionLabel.text+"\nIncludes your question and recent replies for this chat and scene."
 func _open_chats()->void:
 	var kind:=CortexPresets.kind(SIConfig.settings().experience().preset)
 	if kind=="segment" and brain.policy.configuration_enabled:choose_preset("scene")
@@ -239,6 +247,7 @@ func _sync_settings()->void:
 	%VisionCapability.set_pressed_no_signal(profile.vision);%ToolsCapability.set_pressed_no_signal(profile.tools)
 	%IncludeImage.set_pressed_no_signal(profile.include_image);%IncludeImage.disabled=not profile.vision
 	%ContextScope.select(1 if profile.scope=="selected" else 0)
+	_sync_picture_option()
 	%CredentialSource.select(SOURCES.find(profile.credential_source));%EnvironmentName.text=profile.environment
 	%SecretInput.clear();%RevealSecret.set_pressed_no_signal(false);%SecretInput.secret=true
 	%MaxTokens.value=profile.max_tokens;%RequestTimeout.value=profile.timeout
@@ -303,8 +312,7 @@ func _sync_guidance()->void:
 	%ClearPrompts.text="Clear my marks" if guided else "Clear prompts"
 	%FullViewToggle.text="Enlarge picture" if guided else "Pick in view"
 	%ReleaseEngine.text="Free memory" if guided else "Release memory"
-	%VisionPreview.visible=not private and vision_preview.texture!=null
-	%VisionLabel.text="Scene names and layout stay on this computer. The picture is not sent." if private else "Your connection settings decide whether a picture is shared."
+
 	%LocalConsent.text="Allow this private assistant to read scene information" if private else "Allow local endpoint analysis"
 	input_field.placeholder_text=item.get("placeholder","Ask Cortex about the scene…")
 	if item.kind=="segment":

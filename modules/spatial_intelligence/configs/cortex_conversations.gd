@@ -2,6 +2,7 @@ class_name CortexConversations
 extends RefCounted
 ## Owns local text conversations. Credentials, captures, scene payloads and permissions live elsewhere.
 signal changed
+const MAX_FILE_BYTES:=32*1024*1024
 var storage_path:String
 var last_error:=""
 var _load_failed:=false
@@ -87,20 +88,24 @@ func history(key:String,max_characters:int=12000)->Array:
 	return result
 func _save()->Error:
 	if _load_failed:last_error="Saved chats could not be read. They were preserved; new changes are in memory only.";return ERR_FILE_CORRUPT
+	var content:=JSON.stringify(_document,"\t",true,true).to_utf8_buffer()
+	if content.size()>MAX_FILE_BYTES:
+		last_error="Chat storage is full. New messages are in memory only. Delete old chats to save again."
+		return ERR_OUT_OF_MEMORY
 	var folder:=ProjectSettings.globalize_path(storage_path).get_base_dir()
 	var error:=DirAccess.make_dir_recursive_absolute(folder)
 	if error!=OK:last_error="Chats are in memory; their folder could not be created.";return error
 	var temporary:=storage_path+"-"+identity()+".tmp"
 	var file:=FileAccess.open(temporary,FileAccess.WRITE)
 	if not file:last_error="Chats are in memory; the saved file could not be updated.";return FileAccess.get_open_error()
-	file.store_string(JSON.stringify(_document,"\t",true,true));file.flush();error=file.get_error();file.close()
+	file.store_buffer(content);file.flush();error=file.get_error();file.close()
 	if error==OK:error=DirAccess.rename_absolute(ProjectSettings.globalize_path(temporary),ProjectSettings.globalize_path(storage_path))
 	if error!=OK:DirAccess.remove_absolute(ProjectSettings.globalize_path(temporary));last_error="Chat changes are in memory. The previous saved chats were preserved."
 	else:last_error=""
 	return error
 func _load()->void:
 	var file:=FileAccess.open(storage_path,FileAccess.READ);var parser:=JSON.new()
-	if not file or file.get_length()>33554432:_invalid();return
+	if not file or file.get_length()>MAX_FILE_BYTES:_invalid();return
 	var error:=parser.parse(file.get_as_text());file.close()
 	if error!=OK or not valid(parser.data):_invalid();return
 	_document=parser.data

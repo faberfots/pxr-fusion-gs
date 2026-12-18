@@ -1,5 +1,9 @@
 extends SceneTree
 const Checks=preload("res://tests/core_checks.gd")
+class InspectClient extends LLMClient:
+	var sent:Dictionary={}
+	func _begin_request(_url:String,_headers:PackedStringArray,body:Dictionary)->void:
+		sent=body.duplicate(true)
 var failures:Array[String]=[]
 var brain:Node
 func _initialize()->void:run.call_deferred()
@@ -60,6 +64,7 @@ func run()->void:
 	check(viewer.get_camera().global_transform.is_equal_approx(camera) and model.global_transform.is_equal_approx(pose),"Cortex model probing leaves the camera and model transform unchanged")
 	panel.get_node("%WorkspaceTabs").current_tab=0
 	await RenderingServer.frame_post_draw;root.get_texture().get_image().save_png("user://cortex-ask.png")
+	await exercise_scope(viewer,model,panel)
 	panel.get_node("%WorkspaceTabs").current_tab=2
 	await create_timer(0.15).timeout;await RenderingServer.frame_post_draw;root.get_texture().get_image().save_png("user://cortex-setup.png")
 	await click(panel.close_button)
@@ -68,3 +73,52 @@ func run()->void:
 	check(not is_instance_valid(panel),"viewer teardown releases the lazily created Cortex panel")
 	print("CORTEX UI COMPLETE: ",failures.size()," failures")
 	quit(0 if failures.is_empty() else 1)
+
+func exercise_scope(viewer:GaussianSplattingViewer,model:GaussianSplat,panel:CognitivePanel)->void:
+	var other:=viewer.load_new_splat_from_path(Checks.fixture("user://unshared.ply",1))
+	while viewer.is_loading():await process_frame
+	other.position=Vector3(0.1,1,0)
+	viewer.camera_controller.position_camera_at(Vector3(0,1,3),Vector3(0,1,0))
+	await create_timer(0.25).timeout
+	var previous:LLMClient=brain._llm_client
+	var client:=InspectClient.new()
+	client.policy=brain.policy
+	root.add_child(client)
+	brain._llm_client=client
+	var settings:=SIConfig.settings()
+	var saved:=settings.snapshot()
+	var document:=settings.snapshot()
+	var profile:=CortexProviders.profile("compatible")
+	profile.id="scope-check";profile.model="fixture";profile.scope="selected"
+	profile.vision=true;profile.include_image=true;profile.tools=true
+	document.profiles.append(profile);document.active=profile.id
+	brain.select_preset("custom")
+	check(settings.commit(document)==OK and settings.active().include_image and not brain.request_profile().include_image,"selected-only scope excludes the full image without mutating saved capabilities")
+	check(panel.get_node("%IncludeImage").disabled and panel.get_node("%VisionLabel").text.contains("no picture"),"Setup and the sharing summary explain the effective selection scope")
+	brain.policy.local_enabled=true
+	viewer.select_model_id(model.model_id)
+	var first_key:String=brain._scope_key(brain.request_profile())
+	brain.analyze_scene("Describe this selection.")
+	var sent:=str(client.sent)
+	check(sent.contains(model.model_id) and not sent.contains(other.model_id) and not sent.contains("spatial_graph") and not sent.contains("rendering_capabilities") and not sent.contains("image_url") and not sent.contains("user://"),"actual outbound envelope excludes unrelated models, paths, graph, renderer data and image")
+	brain.set_action_consent(true)
+	brain._on_tool_calls([{"name":"select_object","args":{"model_id":other.model_id}}])
+	check(viewer.selected_model_ids==[model.model_id] and not brain._is_analyzing,"later consent cannot authorize an earlier read-only request")
+	brain.cancel_analysis()
+	brain.analyze_scene("Select an asset.")
+	check(not brain._action_grant.is_empty(),"an authorized request binds actions to the shared model IDs")
+	brain._on_tool_calls([{"name":"select_object","args":{"model_id":other.model_id}}])
+	check(viewer.selected_model_ids==[model.model_id],"assistant cannot select an unshared target")
+	brain.cancel_analysis()
+	brain.analyze_scene("Select the original asset.")
+	viewer.select_model_id(other.model_id)
+	brain._on_tool_calls([{"name":"select_object","args":{"model_id":model.model_id}}])
+	check(viewer.selected_model_ids==[other.model_id] and first_key!=brain._scope_key(brain.request_profile()),"changing selection invalidates delayed commands and isolates follow-up history")
+	brain.cancel_analysis()
+	viewer.select_model_id("")
+	client.sent={}
+	brain.analyze_scene("No selection.")
+	check(client.sent.is_empty() and not brain._is_analyzing,"no selection fails closed before dispatch")
+	brain.set_action_consent(false);brain.policy.local_enabled=false
+	brain._llm_client=previous;client.free()
+	settings.commit(saved)

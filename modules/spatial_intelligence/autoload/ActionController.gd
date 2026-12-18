@@ -16,12 +16,10 @@ static func valid_vector(value: Variant) -> bool:
 func execute_action(tool_name: String, args: Dictionary) -> Dictionary:
 	if not policy or not policy.allows_action(): return _error("Scene actions are disabled for this session role.")
 	var tree := get_tree()
-	var viewer: GaussianSplattingViewer
-	for candidate in tree.get_nodes_in_group("gaussian_splat_viewers"):
-		if candidate.get_camera() == get_viewport().get_camera_3d():
-			viewer = candidate
-			break
+	var viewer:=SceneContext.active_viewer(get_viewport().get_camera_3d())
 	if not viewer: return _error("No active viewer is available.")
+	if viewer.composition_busy or viewer.is_loading() or viewer.placement_active:
+		return _error("Finish the current scene operation first.")
 	match tool_name:
 		"move_camera":
 			for key in args:

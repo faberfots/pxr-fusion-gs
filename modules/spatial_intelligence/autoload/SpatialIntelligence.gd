@@ -13,6 +13,8 @@ var local_runtime:CortexLocalRuntime
 var conversations:=CortexConversations.new()
 var _chat_ticket:Dictionary={}
 var _chat_history:Array=[]
+var _chat_scope:=""
+var _action_grant:Dictionary={}
 var _is_analyzing := false
 var _generation := 0
 var _llm_client: LLMClient
@@ -52,11 +54,28 @@ func _experience_changed()->void:
 	var id:String=SIConfig.settings().experience().preset
 	if id==_experience_id:return
 	_experience_id=id;_settings_changed(0)
+func _scope_key(profile:Dictionary)->String:
+	# Local identity only. Paths never enter the provider payload or the chat file.
+	var viewer:=SceneContext.active_viewer(get_viewport().get_camera_3d())
+	var assets:Array=[]
+	if viewer:
+		for item in viewer.get_asset_snapshot():
+			if item.status!="loaded" or not item.visible:continue
+			if profile.scope=="selected" and item.model_id not in viewer.selected_model_ids:continue
+			assets.append([item.model_id,item.file_path])
+	return JSON.stringify(assets).sha256_text()
+
+func request_profile()->Dictionary:
+	var profile:=SIConfig.settings().analysis_profile()
+	profile.tools=profile.tools and policy.allows_action()
+	return profile
+
 func ask_in_chat(prompt:String)->Error:
 	if _is_analyzing:return ERR_BUSY
 	if prompt.strip_edges().is_empty() or prompt.length()>16000:return ERR_INVALID_PARAMETER
-	var profile:=SIConfig.settings().analysis_profile()
-	var key:=CortexConversations.binding(profile,SIConfig.settings().experience().preset)
+	var profile:=request_profile()
+	_chat_scope=_scope_key(profile)
+	var key:=(CortexConversations.binding(profile,SIConfig.settings().experience().preset)+_chat_scope).sha256_text()
 	_chat_history=conversations.history(key,2000 if profile.provider=="qwen" else 12000)
 	_chat_ticket=conversations.begin_turn(prompt,key,profile.name)
 	if _chat_ticket.is_empty():_chat_history=[];return ERR_INVALID_DATA
@@ -78,6 +97,8 @@ func delete_chat(id:String)->Error:
 	if id==conversations.active().id:cancel_analysis("Stopped because this chat was deleted.")
 	return conversations.delete_chat(id)
 func _finish_chat(text:String,state:String)->void:
+	_action_grant.clear()
+	_chat_scope=""
 	var ticket:=_chat_ticket;_chat_ticket={};_chat_history=[]
 	if not ticket.is_empty():conversations.finish_turn(ticket,text,state)
 func analyze_privately(prompt:String)->void:
@@ -106,13 +127,15 @@ func analyze_privately(prompt:String)->void:
 	analyze_scene(prompt)
 func analyze_scene(prompt: String) -> void:
 	if _is_analyzing: return
-	var profile:=SIConfig.settings().analysis_profile()
+	var profile:=request_profile()
 	if not policy.allows_connection(profile):
 		_fail("Enable transmission to "+profile.name+" before requesting analysis.")
 		return
 	if prompt.strip_edges().is_empty() or prompt.length() > 16000:
 		_fail("Enter a prompt of at most 16,000 characters.")
 		return
+	var viewer:=SceneContext.active_viewer(get_viewport().get_camera_3d())
+	var stamp:=_request_stamp(viewer)
 	_generation += 1
 	var generation := _generation
 	_is_analyzing = true
@@ -124,16 +147,26 @@ func analyze_scene(prompt: String) -> void:
 		_fail("Viewport capture failed.")
 		return
 	if image:capture_ready.emit(image)
-	var context := SceneContext.get_context_payload(get_viewport().get_camera_3d())
-	if profile.scope=="selected":
-		var selected:Array=[]
-		for viewer in get_tree().get_nodes_in_group("gaussian_splat_viewers"):
-			if viewer.get_camera()==get_viewport().get_camera_3d():selected=viewer.selected_model_ids
-		var visible:Array=[]
-		for item in context.visible_objects:
-			if item.model_id in selected:visible.append(item)
-		context.visible_objects=visible
+	if generation!=_generation or not _is_analyzing:return
+	if not policy.allows_connection(profile) or stamp!=_request_stamp(SceneContext.active_viewer(get_viewport().get_camera_3d())) or (not _chat_ticket.is_empty() and _chat_scope!=_scope_key(profile)):
+		_fail("The scene or sharing permission changed. Review it and ask again.")
+		return
+	var selected_only:bool=profile.scope=="selected"
+	var context:=SceneContext.get_context_payload(get_viewport().get_camera_3d(),selected_only)
+	if selected_only and context.visible_objects.is_empty():
+		_fail("Select a model in the camera view before asking about it.")
+		return
+	profile.tools=profile.tools and policy.allows_action()
+	if profile.tools and viewer:
+		var allowed_ids:Array=[]
+		for item in context.visible_objects:allowed_ids.append(item.model_id)
+		_action_grant={"stamp":stamp,"generation":generation,"ids":allowed_ids,"profile":profile}
 	_llm_client.send_request(prompt,context,ViewportCapture.encode_image_to_base64(image) if image else "",profile,_chat_history)
+
+func _request_stamp(viewer:GaussianSplattingViewer)->String:
+	if not viewer:return ""
+	return (scene_signature(viewer)+str([viewer.get_instance_id(),viewer.get_camera().get_instance_id(),viewer.selected_model_ids])).sha256_text()
+
 func cancel_analysis(reason:String="Cancelled. You can ask again when ready.") -> void:
 	_generation += 1
 	_llm_client.cancel()
@@ -165,6 +198,7 @@ func configure_profile(profile:Dictionary,secret:String="")->Error:
 func set_action_consent(enabled:bool)->void:
 	if policy.configuration_enabled:policy.role=AIAccessPolicy.Role.OPERATOR if enabled else AIAccessPolicy.Role.ANALYST
 	policy.actions_enabled=enabled and policy.role==AIAccessPolicy.Role.OPERATOR
+	if not policy.actions_enabled:_action_grant.clear()
 func test_connection(kind:String)->void:
 	_probe_client.cancel();connection_probe.cancel();_probe_kind=kind
 	var profile:=SIConfig.settings().active()
@@ -204,7 +238,7 @@ func capture_segmentation()->void:
 func scene_signature(viewer:GaussianSplattingViewer)->String:
 	if not is_instance_valid(viewer) or not viewer.get_camera():return ""
 	var camera:=viewer.get_camera()
-	return (str(viewer.get_asset_snapshot())+str(camera.global_transform)+str([camera.fov,camera.projection,camera.size,camera.keep_aspect,camera.frustum_offset,viewer.get_viewport().size])+str(viewer.get("_generation"))).sha256_text()
+	return (str(viewer.get_asset_snapshot())+str(camera.global_transform)+str([camera.fov,camera.projection,camera.size,camera.keep_aspect,camera.frustum_offset,camera.near,camera.far,camera.h_offset,camera.v_offset,viewer.get_viewport().size])+str(viewer.get("_generation"))).sha256_text()
 func get_debug_context() -> String:
 	return SceneContext.get_context_as_text()
 func _complete(response: String) -> void:
@@ -215,9 +249,27 @@ func _fail(message: String) -> void:
 	_is_analyzing = false
 	_finish_chat(message,"failed")
 	analysis_failed.emit(message)
+func _grant_valid(grant:Dictionary)->bool:
+	if grant.is_empty() or grant.generation!=_generation or not policy.allows_action() or not policy.allows_connection(grant.profile):return false
+	var viewer:=SceneContext.active_viewer(get_viewport().get_camera_3d())
+	return viewer!=null and grant.stamp==_request_stamp(viewer)
+
 func _on_tool_calls(calls: Array) -> void:
+	if not _is_analyzing:return
+	var grant:=_action_grant
+	if not _grant_valid(grant):
+		_fail("The view, selection or permission changed. No assistant commands ran.")
+		return
+	for call in calls:
+		if call.name=="select_object" and call.args.get("model_id") not in grant.ids:
+			_fail("The assistant requested a model outside the shared context.")
+			return
 	var feedback: Array[String] = []
 	for call in calls:
+		if not _is_analyzing:return
+		if not _grant_valid(grant):
+			feedback.append("The view or permissions changed. Remaining commands were skipped.")
+			break
 		var result := _action_controller.execute_action(call.name, call.args)
 		feedback.append(JSON.stringify(result))
 	_complete("\n".join(feedback))
