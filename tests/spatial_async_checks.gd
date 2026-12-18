@@ -30,7 +30,7 @@ func run() -> void:
 		var now := Time.get_ticks_msec()
 		worst_gap=maxi(worst_gap,now-previous)
 		previous=now;frames+=1
-	check(completed!=null and failure.is_empty(),"multi-million-point async ingest completes")
+	check(completed!=null and failure.is_empty(),"async ingest completes for %d requested points" % expected)
 	if completed:
 		check(completed.point_count==expected and completed.colors.size()==expected,"full spatial source population and colors preserved")
 		var index: SpatialIndex = completed.metadata.spatial_index

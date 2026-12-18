@@ -2,15 +2,14 @@
 #version 450
 layout(local_size_x=256) in;
 struct InputPoint { float x,y,z; uint color; };
-struct Cell { uint owner,count; int qx,qy,qz; uint fx,fy,fz,cr,cg,cb,ca; };
+#include "voxel_layout.glslinc"
 layout(std430,set=0,binding=0) readonly buffer Input { InputPoint points[]; };
 layout(std430,set=0,binding=1) buffer Grid { uint overflow; uint pad0,pad1,pad2; Cell cells[]; };
-layout(push_constant) uniform Params { vec3 minimum; float size; uint count; uint capacity; };
 uint hash(uvec3 p) { return (p.x*73856093u ^ p.y*19349663u ^ p.z*83492791u)%capacity; }
-#define ADD_FLOAT(member,value) { uint old=member; for(;;) { uint assumed=old; old=atomicCompSwap(member,assumed,floatBitsToUint(uintBitsToFloat(assumed)+(value))); if(old==assumed) break; } }
+#define ADD_FLOAT(member,value) { uint old=atomicAdd(member,0u); for(;;) { uint assumed=old; old=atomicCompSwap(member,assumed,floatBitsToUint(uintBitsToFloat(assumed)+(value))); if(old==assumed) break; } }
 void main() {
 	uint id=gl_GlobalInvocationID.x;
-	if(id>=count) return;
+	if(id>=input_count) return;
 	vec3 pos=vec3(points[id].x,points[id].y,points[id].z);
 	vec3 local=(pos-minimum)/size;
 	if(any(isnan(local))||any(isinf(local))||any(greaterThan(abs(local),vec3(2147483000.0)))) { atomicOr(overflow,1u);return; }

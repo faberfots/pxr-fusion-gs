@@ -1,0 +1,9 @@
+// Both passes use the same byte layout. Input count is the point count
+// for insertion and the number of hash slots for compaction.
+layout(push_constant, std430) uniform Params {
+	vec3 minimum;
+	float size;
+	uint input_count;
+	uint capacity;
+};
+struct Cell { uint owner,count; int qx,qy,qz; uint fx,fy,fz,cr,cg,cb,ca; };

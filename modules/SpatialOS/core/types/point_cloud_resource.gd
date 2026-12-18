@@ -9,8 +9,7 @@ var _points := PackedVector3Array()
 	get: return _points.duplicate()
 	set(value):
 		_points = value.duplicate()
-		invalidate_derived()
-		recalculate_bounds()
+		_geometry_changed()
 @export var colors: PackedColorArray
 var _bounds := AABB()
 var aabb: AABB:
@@ -45,6 +44,29 @@ var relationships: Array[SpatialRelationship] = []
 func _init(p_points: PackedVector3Array = PackedVector3Array(), p_colors: PackedColorArray = PackedColorArray()):
 	points = p_points
 	colors = p_colors
+
+## Reads are detached snapshots. Use these methods for indexed writes.
+func set_point(index: int, position: Vector3) -> bool:
+	return update_points(PackedInt32Array([index]), PackedVector3Array([position]))
+
+## Validate the entire edit before changing geometry. Reject conflicting writes.
+func update_points(indices: PackedInt32Array, positions: PackedVector3Array) -> bool:
+	if indices.is_empty() or indices.size() != positions.size(): return false
+	var seen := {}
+	for i in indices.size():
+		var index := indices[i]
+		if index < 0 or index >= point_count or seen.has(index) or not positions[i].is_finite():
+			return false
+		seen[index] = true
+	for i in indices.size():
+		_points[indices[i]] = positions[i]
+	_geometry_changed()
+	return true
+
+func _geometry_changed() -> void:
+	invalidate_derived()
+	recalculate_bounds()
+	emit_changed()
 
 func recalculate_bounds():
 	if _points.is_empty():

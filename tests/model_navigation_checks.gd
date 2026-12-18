@@ -56,7 +56,17 @@ func run()->void:
 	ground.use_collision=true;controller.ground=ground;controller.position_camera_at(Vector3(0,3,7),Vector3(0,0.8,2))
 	viewer.select_model_id(actor.model_id);var before:=actor.global_transform
 	var ui=scene.get_node("ProductionUI");ui.get_node("%MainControls").set_expanded(false)
-	ui.get_node("%CameraPanel").get_node("%DriveModel").button_pressed=true
+	var panel:Control=ui.get_node("%CameraPanel")
+	var drive:CheckButton=panel.get_node("%DriveModel")
+	check(not drive.disabled,"Drive reflects a newly selected actor in the same frame")
+	if not panel.visible:ui._toggle_panel(panel)
+	await settle()
+	check(drive.is_visible_in_tree() and not drive.disabled,"Drive is actionable in the open Camera panel")
+	var point:=drive.get_global_transform_with_canvas()*(drive.size*0.5)
+	var motion:=InputEventMouseMotion.new();motion.position=point;root.push_input(motion,true)
+	for pressed in [true,false]:
+		var click:=InputEventMouseButton.new();click.position=point;click.button_index=MOUSE_BUTTON_LEFT;click.pressed=pressed
+		root.push_input(click,true)
 	check(await wait_drive(viewer),"the authored Drive selected GLB control prepares and starts native shape movement")
 	if not viewer.get_model_navigation_state().walking:print(viewer.get_model_navigation_state());scene.free();quit(1);return
 	check(actor.motion_shapes.size()>=3,"moving model uses several mesh-derived convex pieces rather than a bounding box")

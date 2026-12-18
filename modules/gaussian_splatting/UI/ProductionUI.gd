@@ -118,6 +118,7 @@ func _ready() -> void:
 	%LightingPanel.get_node("%ShadowStrength").value_changed.connect(func(value):viewer.lighting.shadow_strength=value)
 	%LightingPanel.get_node("%ShadowResolution").item_selected.connect(func(index):viewer.lighting.shadow_resolution=[256,512,1024][index])
 	viewer.model_registry_changed.connect(_update_population)
+	viewer.selection_changed.connect(func(_id):_sync_drive(viewer.get_model_navigation_state()))
 	_update_population()
 func _shortcut_input(event:InputEvent)->void:
 	if not event is InputEventKey or not event.pressed or event.echo or event.keycode!=KEY_L:return
@@ -413,9 +414,7 @@ func _rebuild_recent_files_list() -> void:
 func _apply_universal_shielding() -> void:
 	pass
 
-func _process(_delta: float) -> void:
-	if not is_instance_valid(viewer): return
-	var navigation:=viewer.get_model_navigation_state()
+func _sync_drive(navigation:Dictionary) -> void:
 	var native:=viewer.get_selected_asset() as GSSceneMesh
 	var drive:CheckButton=%CameraPanel.get_node_or_null("%DriveModel")
 	# An already-running editor instance can hot-reload this script before its
@@ -426,6 +425,11 @@ func _process(_delta: float) -> void:
 		%CameraPanel.get_node("%DriveHelp").text=navigation.status
 		%CameraPanel.get_node("%DriveSpeed").set_value_no_signal(navigation.speed)
 		%CameraPanel.get_node("%DriveSpeed").visible=navigation.active
+
+func _process(_delta: float) -> void:
+	if not is_instance_valid(viewer): return
+	var navigation:=viewer.get_model_navigation_state()
+	_sync_drive(navigation)
 	for action in ["Home","FrameSelected","FrameAll","OrbitMode"]:%CameraPanel.get_node("%"+action).disabled=navigation.active
 	if navigation.active:status_label.text=navigation.status;status_label.show();status_timer.start(1.0)
 	if viewer.config:%SettingsPanel.get_node("%ProgressivePreview").set_pressed_no_signal(viewer.config.loading_progressive_preview)

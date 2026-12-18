@@ -18,6 +18,8 @@ signal loading_prepared(total_points: int)
 signal chunk_loaded(points: PackedVector3Array, colors: PackedColorArray)
 
 const Config = preload("res://modules/SpatialOS/core/spatial_config.gd")
+const VOXEL_OFFSETS := [0,12,16,20]
+const VOXEL_PUSH_BYTES := 24
 
 var _resources: Array[WeakRef] = []
 var cancellation_check:Callable
@@ -49,16 +51,54 @@ func _ready():
 	rd = RenderingServer.create_local_rendering_device()
 	if rd: _compile_shaders()
 
-func _compile_shaders():
-	var shader_file = load(Config.VOXELIZER_SHADER)
-	var shader_spirv: RDShaderSPIRV = shader_file.get_spirv()
-	shader_rid = rd.shader_create_from_spirv(shader_spirv)
-	
-	# Compile compactor if enabled
-	if Config.USE_GPU_COMPACTION:
-		var compactor_file = load(Config.COMPACTOR_SHADER)
-		var compactor_spirv: RDShaderSPIRV = compactor_file.get_spirv()
-		compactor_shader_rid = rd.shader_create_from_spirv(compactor_spirv)
+func _compile_shaders() -> void:
+	if not Config.USE_GPU_COMPACTION: return
+	shader_rid = _voxel_shader(Config.VOXELIZER_SHADER)
+	compactor_shader_rid = _voxel_shader(Config.COMPACTOR_SHADER)
+
+func _voxel_shader(path: String) -> RID:
+	var file := load(path) as RDShaderFile
+	if not file: return RID()
+	var spirv := file.get_spirv()
+	if not spirv or not valid_voxel_layout(spirv.get_stage_bytecode(RenderingDevice.SHADER_STAGE_COMPUTE)):
+		push_warning("Incompatible voxel parameters in " + path)
+		return RID()
+	return rd.shader_create_from_spirv(spirv)
+
+## Check the compiled block, including exported shaders without source or debug names.
+## Only the fixed vec3, float, uint, uint schema is accepted.
+static func valid_voxel_layout(code: PackedByteArray) -> bool:
+	var words := code.to_int32_array()
+	if words.size() < 5 or words[0] != 0x07230203: return false
+	var offsets := {}
+	var types := {}
+	var block := -1
+	var i := 5
+	while i < words.size():
+		var length := words[i] >> 16
+		if length < 1 or i + length > words.size(): return false
+		match words[i] & 65535:
+			21: # OpTypeInt
+				if length == 4 and words[i+2] == 32 and words[i+3] == 0: types[words[i+1]] = "uint"
+			22: # OpTypeFloat
+				if length == 3 and words[i+2] == 32: types[words[i+1]] = "float"
+			23: # OpTypeVector
+				if length == 4 and words[i+3] == 3 and types.get(words[i+2]) == "float": types[words[i+1]] = "vec3"
+			30: # OpTypeStruct
+				if length == 6:
+					types[words[i+1]] = [types.get(words[i+2]),types.get(words[i+3]),types.get(words[i+4]),types.get(words[i+5])]
+			32: # OpTypePointer, PushConstant
+				if length == 4 and words[i+2] == 9: types[words[i+1]] = words[i+3]
+			59: # OpVariable, PushConstant
+				if length >= 4 and words[i+3] == 9: block = types.get(words[i+1], -1)
+			72: # OpMemberDecorate, Offset
+				if length == 5 and words[i+3] == 35:
+					offsets[Vector2i(words[i+1], words[i+2])] = words[i+4]
+		i += length
+	if types.get(block) != ["vec3","float","uint","uint"]: return false
+	for member in VOXEL_OFFSETS.size():
+		if offsets.get(Vector2i(block,member)) != VOXEL_OFFSETS[member]: return false
+	return VOXEL_OFFSETS[-1] + 4 == VOXEL_PUSH_BYTES
 
 # ═══════════════════════════════════════════════════════════════
 # GRAPH INTELLIGENCE API (FOUNDATION 2)
@@ -334,6 +374,9 @@ func _finish_voxelized(data: Dictionary, size: float) -> void:
 		return
 	var points: PackedVector3Array = data.points
 	var colors: PackedColorArray = data.colors
+	if points.is_empty():
+		processing_failed.emit("No points to voxelize.")
+		return
 	var bounds := AABB(points[0], Vector3.ZERO)
 	for point in points: bounds = bounds.expand(point)
 	if size <= 0.0: size = _calculate_optimal_voxel_size(bounds.position, bounds.end, points.size())
@@ -351,7 +394,13 @@ func _finish_voxelized(data: Dictionary, size: float) -> void:
 	_finalize_processing(resource)
 
 func _voxelize(points: PackedVector3Array, colors: PackedColorArray, minimum: Vector3, size: float) -> Dictionary:
+	if not rd or not shader_rid.is_valid() or not compactor_shader_rid.is_valid():
+		return {"error":"Voxel shaders unavailable or incompatible."}
+	if points.is_empty() or not is_finite(size) or size <= 0 or not minimum.is_finite():
+		return {"error":"Invalid voxel input."}
 	var capacity := mini(Config.GRID_SIZE, maxi(16, points.size() * 2))
+	if maxi(capacity,points.size()) > rd.limit_get(RenderingDevice.LIMIT_MAX_COMPUTE_WORKGROUP_COUNT_X) * 256:
+		return {"error":"Voxel dispatch exceeds the device limit."}
 	var bytes := PackedByteArray()
 	bytes.resize(points.size() * 16)
 	for i in range(points.size()):
@@ -361,9 +410,13 @@ func _voxelize(points: PackedVector3Array, colors: PackedColorArray, minimum: Ve
 		bytes.encode_u32(i * 16 + 12, colors[i].to_rgba32() if i < colors.size() else 0xffffffff)
 	var input := rd.storage_buffer_create(bytes.size(), bytes)
 	var grid := rd.storage_buffer_create(16 + capacity * 48)
-	rd.buffer_clear(grid, 0, 16 + capacity * 48)
 	var output_capacity := mini(capacity, points.size())
 	var output := rd.storage_buffer_create(16 + output_capacity * 32)
+	if not input.is_valid() or not grid.is_valid() or not output.is_valid():
+		for buffer in [input,grid,output]:
+			if buffer.is_valid(): rd.free_rid(buffer)
+		return {"error":"Voxel storage could not be allocated."}
+	rd.buffer_clear(grid, 0, 16 + capacity * 48)
 	rd.buffer_clear(output, 0, 16 + output_capacity * 32)
 	var sets: Array[RID] = []
 	var pipelines: Array[RID] = []
@@ -380,17 +433,22 @@ func _voxelize(points: PackedVector3Array, colors: PackedColorArray, minimum: Ve
 		var pipeline := rd.compute_pipeline_create(shader)
 		sets.append(set_rid)
 		pipelines.append(pipeline)
+		if not set_rid.is_valid() or not pipeline.is_valid():
+			for handle in sets + pipelines + [input,grid,output]:
+				if handle.is_valid(): rd.free_rid(handle)
+			return {"error":"Voxel pipeline could not be prepared."}
+	for stage in range(2):
 		var push := PackedByteArray()
-		push.resize(32)
+		push.resize(VOXEL_PUSH_BYTES)
 		push.encode_float(0, minimum.x)
 		push.encode_float(4, minimum.y)
 		push.encode_float(8, minimum.z)
-		push.encode_float(12, size)
-		push.encode_u32(16, points.size() if stage == 0 else capacity)
-		push.encode_u32(20, capacity if stage == 0 else output_capacity)
+		push.encode_float(VOXEL_OFFSETS[1], size)
+		push.encode_u32(VOXEL_OFFSETS[2], points.size() if stage == 0 else capacity)
+		push.encode_u32(VOXEL_OFFSETS[3], capacity if stage == 0 else output_capacity)
 		var list := rd.compute_list_begin()
-		rd.compute_list_bind_compute_pipeline(list, pipeline)
-		rd.compute_list_bind_uniform_set(list, set_rid, 0)
+		rd.compute_list_bind_compute_pipeline(list, pipelines[stage])
+		rd.compute_list_bind_uniform_set(list, sets[stage], 0)
 		rd.compute_list_set_push_constant(list, push, push.size())
 		rd.compute_list_dispatch(list, ceili(float(points.size() if stage == 0 else capacity) / 256.0), 1, 1)
 		rd.compute_list_end()
@@ -398,7 +456,10 @@ func _voxelize(points: PackedVector3Array, colors: PackedColorArray, minimum: Ve
 	rd.sync()
 	var overflow := rd.buffer_get_data(grid, 0, 4).decode_u32(0) != 0
 	var packed := rd.buffer_get_data(output)
-	var count := mini(packed.decode_u32(0), output_capacity)
+	var count := packed.decode_u32(0)
+	if count > output_capacity or count == 0:
+		overflow = true
+		count = 0
 	var result_points := PackedVector3Array()
 	var result_colors := PackedColorArray()
 	result_points.resize(count)

@@ -79,11 +79,19 @@ func run() -> void:
 	data.segments = PackedInt32Array([1, 1])
 	data.points = PackedVector3Array([Vector3.ZERO])
 	check(data.point_count == 1 and data.segments.is_empty() and data.aabb.size == Vector3.ZERO, "geometry invalidates derived graph")
-	data.points[0] = Vector3(4, 5, 6)
-	check(data.aabb.position == Vector3(4, 5, 6), "indexed geometry edit invalidates bounds")
-	var detached := data.points
+	var revision := data.geometry_revision
+	check(data.set_point(0,Vector3(4,5,6)) and data.aabb.position == Vector3(4, 5, 6) and data.geometry_revision == revision+1, "indexed geometry edit invalidates bounds")
+	var fresh := PointCloudResource.new(PackedVector3Array([Vector3.ONE,Vector3.UP]))
+	var detached := fresh.points
 	detached[0] = Vector3.ZERO
-	check(data.points[0] == Vector3(4, 5, 6), "retained geometry snapshot cannot mutate source")
+	check(fresh.points[0] == Vector3.ONE, "retained geometry snapshot cannot mutate source")
+	revision = fresh.geometry_revision
+	fresh.segments = PackedInt32Array([1,1])
+	fresh.metadata.graph_built = true
+	for indices in [[0,2],[0,-1],[0,0]]:
+		check(not fresh.update_points(PackedInt32Array(indices),PackedVector3Array([Vector3.ZERO,Vector3.DOWN])), "invalid batch rejected %s" % [indices])
+	check(not fresh.set_point(0,Vector3.INF) and fresh.geometry_revision==revision and fresh.points[0]==Vector3.ONE and fresh.segments.size()==2, "rejected edits preserve geometry and derived state")
+	check(fresh.update_points(PackedInt32Array([1,0]), PackedVector3Array([Vector3.LEFT,Vector3.RIGHT])) and fresh.geometry_revision==revision+1 and fresh.segments.is_empty() and not fresh.metadata.has("graph_built") and fresh.aabb == AABB(Vector3.LEFT,Vector3.RIGHT*2) and fresh.points[0]==Vector3.RIGHT, "batch updates bounds and invalidates derived data once")
 	var large_source := fixture("user://cancel.ply", 1000)
 	var job := GSLoadJob.new()
 	job.path = large_source
@@ -110,11 +118,12 @@ func run() -> void:
 	async_loader.cancel()
 	check(not async_loader.is_loading(), "SpatialOS async cancellation joins")
 	async_loader.free()
-	var unavailable := GaussianSplattingRasterizer.new(Vector2i.ONE)
-	var first_failure := unavailable.init_gpu()
-	var second_failure := unavailable.init_gpu()
-	check(first_failure != OK and second_failure != ERR_BUSY and not unavailable._is_busy_modifying_resources, "failed initialization releases lock")
-	unavailable.cleanup()
+	if RenderingServer.get_rendering_device() == null:
+		var unavailable := GaussianSplattingRasterizer.new(Vector2i.ONE)
+		var first_failure := unavailable.init_gpu()
+		var second_failure := unavailable.init_gpu()
+		check(first_failure != OK and second_failure != ERR_BUSY and not unavailable._is_busy_modifying_resources, "failed initialization releases lock")
+		unavailable.cleanup()
 	print("CHECKS COMPLETE: ", failures.size(), " failures")
 	quit(0 if failures.is_empty() else 1)
 
