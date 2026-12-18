@@ -1886,7 +1886,7 @@ func _finish_asset_pick(id:int)->void:
 	_asset_picks.erase(id)
 
 	var camera:=get_camera()
-	if not camera or camera.get_instance_id()!=pick.camera or pick.generation!=_generation or pick.revision!=_asset_revision or pick.viewport!=get_viewport().size or pick.lens!=_asset_pick_lens() or not camera.global_transform.is_equal_approx(pick.pose):
+	if pick.instance<0 or not camera or camera.get_instance_id()!=pick.camera or pick.generation!=_generation or pick.revision!=_asset_revision or pick.viewport!=get_viewport().size or pick.lens!=_asset_pick_lens() or not camera.global_transform.is_equal_approx(pick.pose):
 		if id==_selection_pick_request:_selection_pick_request=-1
 		if id==_model_probe_request:_model_probe_request=-1;model_probe_completed.emit(id,"",Vector3.INF)
 		return

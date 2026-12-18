@@ -1,4 +1,10 @@
 extends SceneTree
+class ResizeRasterizer extends GaussianSplattingRasterizer:
+	var refuse_binding:=false
+	func _create_render_set(depth:RID,resources:Dictionary)->RID:
+		if refuse_binding:return RID()
+		return super._create_render_set(depth,resources)
+
 var failed := false
 func _initialize() -> void:
 	call_deferred("run")
@@ -6,7 +12,7 @@ func run() -> void:
 	var settings := GaussianSplattingConfig.create_default()
 	settings.memory_max_vram_budget_mb = 32
 	settings.max_duplication_factor = 12.0 # Keep fixture capacity independent of user quality presets.
-	var rasterizer := GaussianSplattingRasterizer.new(Vector2i(64, 64), null, null, settings)
+	var rasterizer := ResizeRasterizer.new(Vector2i(64, 64), null, null, settings)
 	var result := rasterizer.init_gpu()
 	print("GPU INITIALIZATION: ", result)
 	if result == OK:
@@ -26,6 +32,9 @@ func run() -> void:
 		var reservations: bool = rasterizer._sync(test_projection_reservations.bind(rasterizer))
 		print("MULTI-WORKGROUP PROJECTION RESERVATIONS: ", reservations)
 		failed = failed or not reservations
+		var resize_valid:=test_resize(rasterizer)
+		print("RESIZE ROLLBACK / RETRY: ",resize_valid)
+		failed = failed or not resize_valid
 		rasterizer.clear_gpu_memory()
 		rasterizer.cleanup()
 		result = rasterizer.init_gpu()
@@ -46,6 +55,23 @@ func run() -> void:
 		failed = failed or not projection
 		specialized.cleanup()
 	quit(0 if result == OK and not failed else 1)
+
+func test_resize(rasterizer:ResizeRasterizer)->bool:
+	var before:=rasterizer.tracked_gpu_bytes()
+	var previous:RID=rasterizer.render_texture.texture_rd_rid
+	var sets:=rasterizer.descriptor_sets.duplicate()
+	var old_depth:=rasterizer._depth_rid
+	var target:=Vector2i(96,80)
+	# Reserve room for both render targets, then inject failure after allocation.
+	rasterizer._allocation_plan.budget+=1048576
+	rasterizer.refuse_binding=true
+	if rasterizer.resize(target)!=ERR_CANT_CREATE:return false
+	if rasterizer.tracked_gpu_bytes()!=before or rasterizer._depth_rid!=old_depth:return false
+	if rasterizer.descriptor_sets!=sets or rasterizer.render_texture.texture_rd_rid!=previous:return false
+	if rasterizer._texture_size!=Vector2i(64,64):return false
+	rasterizer.refuse_binding=false
+	if rasterizer.resize(target)!=OK or rasterizer._texture_size!=target:return false
+	return rasterizer.resize(Vector2i(64,64))==OK and rasterizer.tracked_gpu_bytes()==before
 
 func test_sort(rasterizer: GaussianSplattingRasterizer, count: int) -> bool:
 	var rd := rasterizer.context.device
@@ -161,7 +187,11 @@ func test_overflow(rasterizer: GaussianSplattingRasterizer) -> bool:
 	rasterizer.pipeline_manager.get_pipeline("gsplat_projection").call(rasterizer.context, list, push)
 	rasterizer.context.compute_list_end()
 	var meta := rd.buffer_get_data(rasterizer.descriptors.histogram.rid, 0, 16).to_int32_array()
-	return meta[0] == 0 and meta[1] == 1
+	if meta[0]!=0 or meta[1]!=1:return false
+	list=rasterizer.context.compute_list_begin()
+	rasterizer.pipeline_manager.get_pipeline("gsplat_render").call(rasterizer.context,list,PackedByteArray(),[rasterizer.descriptor_sets.gsplat_render])
+	rasterizer.context.compute_list_end()
+	return rd.buffer_get_data(rasterizer.descriptors.tile_splat_pos.rid,0,16).decode_float(12)<0.0
 
 func test_radiance(rasterizer: GaussianSplattingRasterizer) -> bool:
 	var rd := rasterizer.context.device

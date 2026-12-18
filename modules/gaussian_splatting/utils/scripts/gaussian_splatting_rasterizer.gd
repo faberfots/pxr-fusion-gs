@@ -195,7 +195,8 @@ func _initialize_on_render_thread() -> Error:
 	descriptor_sets["radix_sort_spine"] = context.create_descriptor_set([descriptors.histogram], shaders.radix_sort_spine)
 	descriptor_sets["radix_sort_downsweep"] = context.create_descriptor_set([descriptors.histogram, descriptors.sort_keys, descriptors.sort_values], shaders.radix_sort_downsweep)
 	descriptor_sets["gsplat_boundaries"] = context.create_descriptor_set([descriptors.histogram, descriptors.sort_keys, descriptors.tile_bounds], shaders.gsplat_boundaries)
-	descriptor_sets["gsplat_render"] = _create_render_set(descriptors.dummy_depth.rid)
+	_depth_rid = descriptors.dummy_depth.rid
+	descriptor_sets["gsplat_render"] = _create_render_set(_depth_rid, descriptors)
 	pipeline_manager = GPUPipelineManager.new(context, config.enable_verbose_logging)
 	var dimensions := {
 		"gsplat_projection": [1, 1, 1], "radix_sort_upsweep": [], "radix_sort_spine": [1, 1, 1],
@@ -213,14 +214,14 @@ func _initialize_on_render_thread() -> Error:
 	_stats = context.get_memory_stats()
 	return OK
 
-func _create_render_set(depth: RID) -> RID:
+func _create_render_set(depth: RID, resources: Dictionary) -> RID:
 	var uniforms: Array[RDUniform] = []
 	var names := ["culled_splats", "sort_values", "tile_bounds", "tile_splat_pos", "render_texture", "histogram", "uniforms"]
 	for i in range(names.size()):
 		var uniform := RDUniform.new()
 		uniform.binding = i
-		uniform.uniform_type = descriptors[names[i]].type
-		uniform.add_id(descriptors[names[i]].rid)
+		uniform.uniform_type = resources[names[i]].type
+		uniform.add_id(resources[names[i]].rid)
 		uniforms.append(uniform)
 	var sampled := RDUniform.new()
 	sampled.binding = 7
@@ -228,7 +229,6 @@ func _create_render_set(depth: RID) -> RID:
 	sampled.add_id(_sampler)
 	sampled.add_id(depth)
 	uniforms.append(sampled)
-	_depth_rid = depth
 	return context.deletion_queue.push(context.device.uniform_set_create(uniforms, shaders.gsplat_render, 0), "descriptor_set")
 
 func cleanup() -> void:
@@ -378,12 +378,15 @@ func render_on_render_thread(depth: RID = RID(), scene_depth_enabled: bool = fal
 	_mutex.unlock()
 	if snapshot.is_empty() or (not snapshot.get("enabled", false) and pick.z <= 0):
 		return
-	if depth.is_valid() and depth != _depth_rid:
-		context.deletion_queue.free_rid(context.device, descriptor_sets.gsplat_render)
-		descriptor_sets.gsplat_render = _create_render_set(depth)
-	elif not depth.is_valid() and _depth_rid != descriptors.dummy_depth.rid:
-		context.deletion_queue.free_rid(context.device, descriptor_sets.gsplat_render)
-		descriptor_sets.gsplat_render = _create_render_set(descriptors.dummy_depth.rid)
+	var requested_depth:RID=depth if depth.is_valid() else descriptors.dummy_depth.rid
+	if requested_depth!=_depth_rid or not context.device.uniform_set_is_valid(descriptor_sets.gsplat_render):
+		var next_set:=_create_render_set(requested_depth,descriptors)
+		if not next_set.is_valid():
+			call_deferred("emit_signal","frame_failed","Could not bind scene depth. The last complete frame was preserved.",ERR_CANT_CREATE)
+			return
+		context.deletion_queue.free_rid(context.device,descriptor_sets.gsplat_render)
+		descriptor_sets.gsplat_render=next_set
+		_depth_rid=requested_depth
 	var rd := context.device
 	var uniforms := PackedByteArray()
 	uniforms.resize(128)
@@ -458,6 +461,7 @@ func _receive_stats(bytes: PackedByteArray, generation: int) -> void:
 	_stats["sort_overflow"] = bytes.decode_u32(4) != 0
 	_stats["splats_rendered_frame"] = bytes.decode_u32(8)
 	_mutex.unlock()
+	if bytes.decode_u32(4)==0:_reported_overflow=false
 	if bytes.decode_u32(4) != 0 and not _reported_overflow:
 		_reported_overflow = true
 		call_deferred("emit_signal", "frame_failed", "Gaussian footprints exceeded the reserved tile-pair capacity. The last complete frame was preserved.", ERR_OUT_OF_MEMORY)
@@ -473,7 +477,8 @@ func _receive_pick(bytes: PackedByteArray, generation: int, request_id: int,epoc
 	_pick_request = Vector3i(-1, -1, 0)
 	_mutex.unlock()
 	var position := Vector3.INF
-	var instance_id:=0
+	# Negative means no valid image was produced. Zero is a valid background hit.
+	var instance_id:=-1 if bytes.size()<16 or bytes.decode_float(12)<0.0 else 0
 	if bytes.size() >= 16 and bytes.decode_float(12) > 0.5:
 		position = Vector3(bytes.decode_float(0), bytes.decode_float(4), bytes.decode_float(8))
 		instance_id=int(round(bytes.decode_float(12)))
@@ -519,7 +524,6 @@ func resize(size: Vector2i) -> Error:
 	if tracked_gpu_bytes() + additional > int(_allocation_plan.budget):
 		return ERR_OUT_OF_MEMORY
 	var result: Error = _sync(func():
-		if transparency:transparency.cleanup();transparency=null;transparency_active=false
 		var replacement := context.create_texture(next, RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT)
 		var next_tiles := (next + Vector2i.ONE * (config.tile_size - 1)) / config.tile_size
 		var ranges := context.create_storage_buffer(next_tiles.x * next_tiles.y * 8)
@@ -527,14 +531,27 @@ func resize(size: Vector2i) -> Error:
 			if replacement: context.deletion_queue.free_rid(context.device, replacement.rid)
 			if ranges: context.deletion_queue.free_rid(context.device, ranges.rid)
 			return ERR_OUT_OF_MEMORY
+		# Construct the complete replacement without mutating any live binding.
+		var staged:=descriptors.duplicate()
+		staged.render_texture=replacement
+		staged.tile_bounds=ranges
+		var boundaries:=context.create_descriptor_set([descriptors.histogram,descriptors.sort_keys,ranges],shaders.gsplat_boundaries)
+		var render_set:=_create_render_set(descriptors.dummy_depth.rid,staged)
+		if not boundaries.is_valid() or not render_set.is_valid():
+			for rid in [boundaries,render_set,replacement.rid,ranges.rid]:
+				context.deletion_queue.free_rid(context.device,rid)
+			return ERR_CANT_CREATE
+		context.device.texture_clear(replacement.rid,Color.TRANSPARENT,0,1,0,1)
+		if transparency:transparency.cleanup();transparency=null;transparency_active=false
 		context.deletion_queue.free_rid(context.device, descriptor_sets.gsplat_render)
 		context.deletion_queue.free_rid(context.device, descriptor_sets.gsplat_boundaries)
 		var old_texture: RenderingContext.Descriptor = descriptors.render_texture
 		var old_ranges: RenderingContext.Descriptor = descriptors.tile_bounds
 		descriptors.render_texture = replacement
 		descriptors.tile_bounds = ranges
-		descriptor_sets.gsplat_boundaries = context.create_descriptor_set([descriptors.histogram, descriptors.sort_keys, ranges], shaders.gsplat_boundaries)
-		descriptor_sets.gsplat_render = _create_render_set(descriptors.dummy_depth.rid)
+		_depth_rid=descriptors.dummy_depth.rid
+		descriptor_sets.gsplat_boundaries=boundaries
+		descriptor_sets.gsplat_render=render_set
 		pipeline_manager.update_descriptor_sets("gsplat_boundaries", [descriptor_sets.gsplat_boundaries])
 		pipeline_manager.update_descriptor_sets("gsplat_render", [descriptor_sets.gsplat_render])
 		pipeline_manager.update_block_dimensions("gsplat_render", [next_tiles.x, next_tiles.y, 1])

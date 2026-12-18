@@ -24,7 +24,11 @@ float occluder_depth(vec2 pixel) {
 	return -position.z/position.w;
 }
 void main() {
-	if(overflow!=0u) return; // Preserve the last complete frame on overflow.
+	if(overflow!=0u) {
+		// Preserve the last complete image. A failed frame is never a background click.
+		if(all(equal(gl_GlobalInvocationID, uvec3(0)))) picked=vec4(0.0,0.0,0.0,-1.0);
+		return;
+	}
 	uvec2 pixel=gl_GlobalInvocationID.xy;
 	uint lane=gl_LocalInvocationIndex;
 	bool inside=all(lessThan(pixel,dims_population.xy));
