@@ -10,7 +10,7 @@ The optional Windows extension uses CNG for the same SHA-256 contract. Build it 
 
 ### Repeated full-scene test
 
-Godot 4.8 stable, Windows RTX 4070 Laptop, 1142 × 648, High, Bali plus Suzuki, 7,959,786 Gaussians. The same isolated project ran the prior d2d9e76 loaders and the updated loaders in alternating order with prepared caches and OS caching available. The scene test times the two load requests to ready, excluding engine startup. Each run passed all 16 scene checks.
+Godot 4.8 stable, Windows RTX 4070 Laptop, 1142 × 648, High, Bali plus Suzuki, 7,959,786 Gaussians. The same isolated project ran the prior d2d9e76 loaders (A) and the updated loaders (B) in the order A, B, B, A, A, B with prepared caches and OS caching available. Timing starts immediately after submitting the two requests and ends when loading completes. Each run passed all 14 scene checks. The [machine-readable comparison](audit/desktop-load-48.json) includes the six log digests.
 
 | Loader | Times in ms | Mean | Median |
 | --- | --- | ---: | ---: |

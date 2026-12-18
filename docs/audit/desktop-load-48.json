@@ -1,0 +1,44 @@
+{
+  "passed": true,
+  "regressed": [],
+  "maximum_regression_percent": 10,
+  "engine": "v4.8.stable.official.6b1d9928d - https://godotengine.org",
+  "device": "1.4.357 - Forward+ - Using Device #0: NVIDIA - NVIDIA GeForce RTX 4070 Laptop GPU",
+  "resolution": "1142, 648",
+  "population": 7959786,
+  "before": {
+    "runs": 3,
+    "mean_ms": 8699.33,
+    "median_ms": 8669,
+    "p95_ms": 8838,
+    "max_ms": 8838,
+    "samples_ms": [
+      8669,
+      8591,
+      8838
+    ],
+    "log_sha256": [
+      "719d0c268806b96e294f3882811a7e11b1db4a1596f7168ae5e879b5f6689e81",
+      "020cbc44dcd699ee24231aa0a7ec0ab8e8379ae35ab5e6c35dbc823946d58181",
+      "1705b534379ab3250d759681c34ae516335158bfe16c51b797f590caf4d5bbc2"
+    ]
+  },
+  "after": {
+    "runs": 3,
+    "mean_ms": 4138.67,
+    "median_ms": 4311,
+    "p95_ms": 4317,
+    "max_ms": 4317,
+    "samples_ms": [
+      3788,
+      4311,
+      4317
+    ],
+    "log_sha256": [
+      "938bc5341616edc411f6139a0610d04ae32849de54c1dd208035caea790bfe10",
+      "e4097dd3beff847d914a17facf19c11c2e4167d1a92e4534e7cedf8f1d3e36fc",
+      "0d950a245c3cd1d8716a04e1696d9f18a2c009c8c197146965189eb68790734d"
+    ]
+  },
+  "mean_speedup": 2.102
+}
