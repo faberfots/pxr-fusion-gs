@@ -13,6 +13,7 @@
 [ext_resource type="Texture2D" uid="uid://bhn2cfep3ccyy" path="res://modules/gaussian_splatting/UI/art/spark.svg" id="icon_spark"]
 [ext_resource type="Texture2D" uid="uid://q7payxduev7m" path="res://modules/gaussian_splatting/UI/art/sun.svg" id="icon_sun"]
 [ext_resource type="Texture2D" uid="uid://guyx2d4bhx5f" path="res://modules/gaussian_splatting/UI/art/orbit.svg" id="orbit"]
+[ext_resource type="Script" path="res://modules/gaussian_splatting/UI/HudTooltipButton.gd" id="tooltip_button"]
 
 [sub_resource type="StyleBoxEmpty" id="empty"]
 
@@ -96,7 +97,7 @@ offset_left = 202.84
 offset_top = 264.03
 offset_right = 290.84
 offset_bottom = 352.03
-tooltip_text = "Directional Gaussian shadows and material integration"
+tooltip_text = "Lighting · Gaussian shadows and Sky3D. Ctrl+Shift+L opens Sky & time."
 
 [node name="Glyph" parent="Body/Actions/LightingButton" index="0" unique_id=970978505]
 texture = ExtResource("icon_sun")
@@ -111,7 +112,7 @@ offset_left = 89.16
 offset_top = 264.03
 offset_right = 177.16
 offset_bottom = 352.03
-tooltip_text = "Home view, framing and protected flight"
+tooltip_text = "Camera · home view, framing, protected flight and Drive for GLB models"
 
 [node name="Glyph" parent="Body/Actions/CameraButton" index="0" unique_id=970978505]
 texture = ExtResource("icon_camera")
@@ -126,7 +127,7 @@ offset_left = 18.28
 offset_top = 175.15
 offset_right = 106.28
 offset_bottom = 263.15
-tooltip_text = "Quality, workspace layout and diagnostics"
+tooltip_text = "Workspace settings · quality, gizmos, layout, credits and licences"
 
 [node name="Glyph" parent="Body/Actions/SettingsButton" index="0" unique_id=970978505]
 texture = ExtResource("icon_settings")
@@ -141,7 +142,7 @@ offset_left = 43.58
 offset_top = 64.32
 offset_right = 131.58
 offset_bottom = 152.32
-tooltip_text = "Optional cloud analysis · permission and consent required"
+tooltip_text = "Cortex Intelligence · private assistants, visual selection and connected providers"
 
 [node name="Glyph" parent="Body/Actions/CognitiveButton" index="0" unique_id=970978505]
 texture = ExtResource("icon_spark")
@@ -150,6 +151,7 @@ texture = ExtResource("icon_spark")
 text = "ASSIST"
 
 [node name="Toggle" type="Button" parent="Body" unique_id=1545650424]
+script = ExtResource("tooltip_button")
 unique_name_in_owner = true
 button_mask = 0
 layout_mode = 0

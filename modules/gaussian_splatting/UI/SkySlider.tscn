@@ -1,0 +1,22 @@
+[gd_scene format=3]
+
+[node name="SkySlider" type="VBoxContainer"]
+theme_override_constants/separation = 1
+layout_mode = 2
+
+[node name="Heading" type="HBoxContainer" parent="."]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="Label" type="Label" parent="Heading"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Value" type="Label" parent="Heading"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.61,0.87,1,1)
+
+[node name="Slider" type="HSlider" parent="."]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 25)
+scrollable = false

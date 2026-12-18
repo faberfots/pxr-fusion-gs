@@ -1,4 +1,4 @@
-extends Button
+extends GSHudTooltipButton
 ## Pure presentation: action ownership stays with the containing controller.
 var _hover:Tween
 func _ready()->void:

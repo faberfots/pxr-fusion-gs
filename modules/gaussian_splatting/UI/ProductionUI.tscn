@@ -9,6 +9,7 @@
 [ext_resource type="PackedScene" uid="uid://ckwpsigseqf6u" path="res://modules/gaussian_splatting/UI/SettingsPanel.tscn" id="7"]
 [ext_resource type="PackedScene" uid="uid://bvcd8qkkoe1o1" path="res://modules/gaussian_splatting/UI/LightingPanel.tscn" id="8"]
 [ext_resource type="PackedScene" path="res://modules/gaussian_splatting/UI/PlacementHUD.tscn" id="placement"]
+[ext_resource type="PackedScene" path="res://modules/gaussian_splatting/UI/CommandTooltips.tscn" id="tooltips"]
 
 [sub_resource type="StyleBoxFlat" id="status"]
 content_margin_left = 16.0
@@ -29,6 +30,9 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 theme = ExtResource("2")
+
+[node name="CommandTooltips" parent="Surface" unique_id=1486676851 instance=ExtResource("tooltips")]
+unique_name_in_owner = true
 
 [node name="MainControls" parent="Surface" unique_id=571762667 instance=ExtResource("3")]
 unique_name_in_owner = true

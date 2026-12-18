@@ -146,7 +146,7 @@
       ],
       "verification": [
         "lifecycle_checks: authored startup survives initialization",
-        "Real-main startup and studio_checks pass; hierarchy inspected through Godot-rendered 1142Ã—648 and 1908Ã—960 review captures.",
+        "Real-main startup and studio_checks pass; hierarchy inspected through Godot-rendered 1142Ãƒâ€”648 and 1908Ãƒâ€”960 review captures.",
         "ui_scale_checks: actual pointer clicks, preset popup density, floating-panel and scene-navigator dragging, normalized saved position, load-dialog centering, status-strip anchoring and rig collapse pass; rendered review at 1142x648 and 1908x960.",
         "Rendered Sky & time controls and actual input are checked at 1142x648 and 1908x960; scenes without Sky3D expose an unavailable state."
       ],
@@ -617,7 +617,7 @@
       ],
       "verification": [
         "lifecycle_checks: live resize preserves loaded data; visual main-scene review",
-        "hybrid_checks: resize to 96Ã—64 and restore, actual integrated presentation and cleanup pass."
+        "hybrid_checks: resize to 96Ãƒâ€”64 and restore, actual integrated presentation and cleanup pass."
       ],
       "remaining": []
     },
@@ -762,7 +762,8 @@
         "2026-11-16: Solid defaults on for rigid native gizmo/numeric movement, rotation and scale. One prepared geometry cache serves Solid and Drive; Solid off preserves unrestricted authoring. Existing affine matrices, small non-singular GS scales and exact authored scene/undo poses are retained.",
         "2026-11-16: Ordinary Solid edits default to native per-mesh QuickHull with an authored Fast/Detailed selector and persisted view.editing.shape_quality. The old Detailed settings and Drive clearances remain available. A model-owned persistent content/engine/quality cache is validated and atomically published.",
         "2026-11-24: Replaced projected handles with a pinned Godot editor-gizmo GDScript port; combined/local/plane controls reuse the viewer transaction, locks, Solid and undo owners.",
-        "2026-11-24: Completed scene-authored gizmo appearance/snapping/axis preferences, local presets/persistence, true mixed-selection outlines and safe drag cancellation."
+        "2026-11-24: Completed scene-authored gizmo appearance/snapping/axis preferences, local presets/persistence, true mixed-selection outlines and safe drag cancellation.",
+        "UI polish follow-up: idle Escape clears the shared GS/native selection and late picks, while edit/placement/Drive/text and floating-gesture ownership remain intact."
       ],
       "verification": [
         "World-transform bounds and selection lifecycle checks; UI source/render review",
@@ -780,7 +781,8 @@
         "Real interactive Jesus/truck contact, native floors below the grid, grouped translation/blocked scale integrity, rotation/scale contacts, locks, source population and exact undo/save/reopen pass. See solid-edit-qualification.json for the precise convex/stepped contract.",
         "The real 187-mesh truck prepares in 1453 ms cold including cache writing; a fresh process is ready in 46 ms (3 ms cache work). Real truck floor/statue contact, saved policy, corrupt-cache recovery, nonuniform roots and Detailed navigation pass. Fast concavity tradeoffs and uncached Detailed cost are explicit.",
         "Real arrow/plane/ring drags, uniform/local scale, snap, exact cancel/undo, orthographic view, locked models, real statue/truck Solid contact and group integrity pass at the qualified desktop scope.",
-        "Real pointer/custom snap/material/bounds checks, fresh-process preference restoration, both viewport sizes and optimized-template controls pass; see gizmo-customization-qualification.json."
+        "Real pointer/custom snap/material/bounds checks, fresh-process preference restoration, both viewport sizes and optimized-template controls pass; see gizmo-customization-qualification.json.",
+        "Both viewport sizes verify exact pose/population preservation, active-operation priority and no tooltip interference with gizmo/camera input; see ui-polish-qualification.json."
       ],
       "remaining": []
     },
@@ -1151,7 +1153,8 @@
         "2026-11-16: Separate solid-edit packages preserve mesh-navigation-final. Package tooling can use an isolated app-data identity and reuses Cortex files only after source/destination SHA-256 equality; final receipts still hash every packaged file.",
         "2026-11-16: Separate small optimized-template verification packages qualify the Fast/default shape path and actual main startup; previous full portable releases remain unchanged.",
         "2026-11-24: Separate Godot 4.7.2 native-gizmo candidates qualify source behavior, full-data optimized rendering/native inference and actual main startup. Corrected the existing 8-byte GPU hash binding and legacy joystick export collision.",
-        "2026-11-24: Qualified separate customization/attribution candidates under the matching official Godot 4.7.2 template; CI engine aligned to the installed project version."
+        "2026-11-24: Qualified separate customization/attribution candidates under the matching official Godot 4.7.2 template; CI engine aligned to the installed project version.",
+        "Added scene-authored command tooltip ownership, bounded lighting drawing and contextual deselection regression checks."
       ],
       "verification": [
         "Local native, source-free GPU/native inference and Windows rendering checks pass; full Bali + Suzuki and 2-million-point SpatialOS performance observations recorded.",
@@ -1170,13 +1173,14 @@
         "Local full-asset placement: Girl_A is placed on a real Suzuki scan point; all 447877 splats remain resident, base contact error is 0.00000011920929 world units, camera pose is preserved, and saving/reopening restores the exact placed transform. Windows Vulkan input/scene regression and optimized-template startup checks pass; see evidence/placement-receipt.json. No new remote CI/platform claim.",
         "See evidence/environment-* for before/after reproduction, full-data Bali review, regression logs, source/package receipts and real-main optimized startup. No new commit, remote CI run, signing or cross-platform/device claim is made.",
         "Loading A-F qualification: local source/core and preservation suites pass, including full 1908x960 Bali/object placement and 1142/1908 input checks. The optimized template loads all 7,959,786 Bali/Suzuki splats in 8,404 ms, preserves independent transforms, composes transparency, builds directional Gaussian shadows and completes real native inference. Real-main startup and all 119 delivery-package hashes pass; the previous 119-file qualified build is unchanged. Details: docs/performance/loading-receipt.json. CI definitions include the new loading suites; no new remote CI run or signing/platform claim is made.",
-        "Final source-free release passes full Bali/Suzuki (7,959,786 splats; 7,584â€“9,912 ms isolated template samples, with a separately recorded 37,200 ms contended repeat), shadows, transparency, independent XYZ transforms and real local AI. Main startup, responsive UI, 26 affected preservation suites including SpatialOS and app-local dependency probes pass at their stated scopes; prior loading-delivery remains intact.",
+        "Final source-free release passes full Bali/Suzuki (7,959,786 splats; 7,584Ã¢â‚¬â€œ9,912 ms isolated template samples, with a separately recorded 37,200 ms contended repeat), shadows, transparency, independent XYZ transforms and real local AI. Main startup, responsive UI, 26 affected preservation suites including SpatialOS and app-local dependency probes pass at their stated scopes; prior loading-delivery remains intact.",
         "2026-11-16: See mixed-scenes-qualification.json: real supplied GLBs, full Bali/Suzuki, 38 initial plus 12 post-lighting checks, portable dependencies/rollback, real exported MobileSAM/Qwen and actual main startup pass locally.",
         "See mesh-navigation-qualification.json for 28 preservation suites, final input-handoff follow-ups, true optimized-template Drive/full Bali-Suzuki/native GLB/real MobileSAM-Qwen checks, actual main startup and matched source/package receipts. No new remote CI, signing or hardware claim.",
         "26 preservation suites with retained diagnostics and final follow-ups, real model contact, actual optimized-template Solid/Drive/grid/full-data/native inference and main startup are recorded in solid-edit-qualification.json. F: holds the additional portable packages and isolated qualification data; no existing release was replaced. No new remote CI, signing or platform claim.",
         "12 focused preservation suites plus real-asset Solid and cold/fresh-process cache checks pass. Receipt/source hashes and retained diagnostic are recorded in fast-shapes-qualification.json. No new full-data/native-inference/platform/publication claim.",
         "Effective passing preservation suites, raw initial diagnostics, follow-ups, source/engine/package hashes and scope are retained in native-gizmo-qualification.json; prior releases remain untouched.",
-        "14 preservation suites plus final customization/restart checks, full 7,959,786 GS population with real GLBs, template legal UI and actual main startup pass. Earlier packages retained."
+        "14 preservation suites plus final customization/restart checks, full 7,959,786 GS population with real GLBs, template legal UI and actual main startup pass. Earlier packages retained.",
+        "Nine focused suites plus final two-resolution follow-ups and actual 4.7.2 optimized-template main startup pass. Pixel border fault injection and all eight real command hover routes are recorded."
       ],
       "remaining": [
         "Unsigned Windows Vulkan/CPU qualification does not provide a Windows signing identity or certify additional GPU vendors, operating systems or XR devices. These release qualification boundaries remain open; the reproduced startup crash, export RID leak and software-MSAA depth failure are addressed."

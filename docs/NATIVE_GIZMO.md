@@ -21,6 +21,7 @@ Appearance offers size, opacity, X/Y/Z and outline colours, the real combined GS
 | Hold **Ctrl** | Native translation, rotation and scale snapping |
 | Hold **Shift** with snapping | Finer snapping intervals |
 | **Esc** or right-click during a drag | Cancel and restore the exact original matrices |
+| **Esc** when idle | Deselect all current GS/native assets without unloading or moving them |
 | **Ctrl+Z / Ctrl+Shift+Z** | Existing transform undo / redo |
 
 The toolbar remains movable, uses the existing Polygonics theme and shared UI scale, and retains model selection, Fast/Detailed Solid policy and framing. Focus loss and selection changes cancel the active drag. Locks apply to every selected member. Multiple selected assets receive one shared transform, retaining the existing collision and undo rules.

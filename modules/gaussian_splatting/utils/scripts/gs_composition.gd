@@ -77,7 +77,7 @@ static func view(viewer:Node)->Dictionary:
 	if is_instance_valid(viewer.shadow_light):
 		var color:Color=viewer.shadow_light.light_color
 		sun={"pose":matrix(viewer.shadow_light.global_transform),"color":[color.r,color.g,color.b,color.a],"energy":viewer.shadow_light.light_energy}
-	return {"sky":GSSkySettings.snapshot(GSSkySettings.node(viewer)),"color":grade,"renderer":{"basis":matrix(Transform3D(viewer.rasterizer.basis_override,Vector3.ZERO)),"scale":float(viewer.rasterizer.model_scale[0]),"heatmap":float(viewer.rasterizer.should_enable_heatmap[0]),"render_scale":viewer.config.default_render_scale},"camera":{"pose":matrix(camera.global_transform),"mode":"orbit" if camera is OrbitCamera else "free","orbit_point":[point.x,point.y,point.z],"protected":viewer.camera_controller.safety.protected_fly,"fov":camera.fov,"projection":camera.projection,"size":camera.size,"near":camera.near,"far":camera.far,"keep_aspect":camera.keep_aspect,"frustum_offset":[camera.frustum_offset.x,camera.frustum_offset.y]},"lighting":{"enabled":viewer.lighting.shadows_enabled,"strength":viewer.lighting.shadow_strength,"bias":viewer.lighting.shadow_bias,"resolution":viewer.lighting.shadow_resolution},"sun":sun,"editing":{"solid_meshes":viewer.mesh_edit_collisions_enabled,"shape_quality":"detailed" if viewer.mesh_edit_shape_quality==GSMeshMotionJob.Quality.DETAILED else "fast"}}
+	return {"sky":GSSkySettings.snapshot(GSSkySettings.node(viewer)),"sky_looks":viewer.atmosphere.named_looks(),"color":grade,"renderer":{"basis":matrix(Transform3D(viewer.rasterizer.basis_override,Vector3.ZERO)),"scale":float(viewer.rasterizer.model_scale[0]),"heatmap":float(viewer.rasterizer.should_enable_heatmap[0]),"render_scale":viewer.config.default_render_scale},"camera":{"pose":matrix(camera.global_transform),"mode":"orbit" if camera is OrbitCamera else "free","orbit_point":[point.x,point.y,point.z],"protected":viewer.camera_controller.safety.protected_fly,"fov":camera.fov,"projection":camera.projection,"size":camera.size,"near":camera.near,"far":camera.far,"keep_aspect":camera.keep_aspect,"frustum_offset":[camera.frustum_offset.x,camera.frustum_offset.y]},"lighting":{"enabled":viewer.lighting.shadows_enabled,"strength":viewer.lighting.shadow_strength,"bias":viewer.lighting.shadow_bias,"resolution":viewer.lighting.shadow_resolution},"sun":sun,"editing":{"solid_meshes":viewer.mesh_edit_collisions_enabled,"shape_quality":"detailed" if viewer.mesh_edit_shape_quality==GSMeshMotionJob.Quality.DETAILED else "fast"}}
 static func capture(viewer:Node,path:String)->Dictionary:
 	var models:Array=[]
 	var base:=ProjectSettings.globalize_path(path).get_base_dir()
@@ -226,6 +226,7 @@ static func validate(document:Variant)->Dictionary:
 	for key in ["camera","color","renderer","lighting","sun"]:
 		if not settings.get(key) is Dictionary:return failure("Incomplete saved view.")
 	if settings.has("sky") and not GSSkySettings.valid(settings.sky):return failure("Invalid saved Sky3D atmosphere.")
+	if not GSSkySettings.valid_looks(settings.get("sky_looks",{})):return failure("Invalid saved atmosphere presets.")
 	var camera:Dictionary=settings.camera
 	if not numbers(camera.get("pose"),12) or absf(transform(camera.pose).basis.determinant())<0.000001 or not numbers(camera.get("orbit_point"),3) or not numbers(camera.get("frustum_offset"),2):return failure("Invalid saved camera pose.")
 	if camera.get("mode") not in ["free","orbit"] or not camera.get("protected") is bool or not numbers([camera.get("projection"),camera.get("keep_aspect")],2):return failure("Invalid saved camera mode.")
@@ -320,7 +321,10 @@ func instantiate(viewer:Node,entry:Dictionary,id:String)->Node3D:
 static func apply_view(viewer:Node,settings:Dictionary)->void:
 	viewer.mesh_edit_collisions_enabled=settings.get("editing",{}).get("solid_meshes",true)
 	viewer.set_mesh_edit_shape_quality(GSMeshMotionJob.Quality.DETAILED if settings.get("editing",{}).get("shape_quality","fast")=="detailed" else GSMeshMotionJob.Quality.FAST)
-	if settings.has("sky"):GSSkySettings.apply(GSSkySettings.node(viewer),settings.sky)
+	var sky:=GSSkySettings.node(viewer)
+	var sky_drives_sun:bool=is_instance_valid(sky) and not settings.get("sky",{}).is_empty()
+	if sky_drives_sun:GSSkySettings.apply(sky,settings.sky)
+	viewer.atmosphere.replace_scene(settings.get("sky_looks",{}))
 	var grade:Dictionary=settings.color.duplicate()
 	var tint:Array=grade.post_tint;grade.post_tint=Color(tint[0],tint[1],tint[2],tint[3])
 	GSColorSettings.apply(viewer.config,grade)
@@ -334,7 +338,8 @@ static func apply_view(viewer:Node,settings:Dictionary)->void:
 	viewer.lighting.shadow_strength=settings.lighting.strength
 	viewer.lighting.shadow_bias=settings.lighting.bias
 	viewer.lighting.shadow_resolution=int(settings.lighting.resolution)
-	if not settings.sun.is_empty() and is_instance_valid(viewer.shadow_light):
+	# Legacy compositions and standalone directional lights have no Sky3D clock.
+	if not sky_drives_sun and not settings.sun.is_empty() and is_instance_valid(viewer.shadow_light):
 		viewer.shadow_light.global_transform=transform(settings.sun.pose)
 		var color:Array=settings.sun.color
 		viewer.shadow_light.light_color=Color(color[0],color[1],color[2],color[3]);viewer.shadow_light.light_energy=settings.sun.energy

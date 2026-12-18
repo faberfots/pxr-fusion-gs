@@ -49,6 +49,25 @@ func run() -> void:
 	while Time.get_ticks_msec() - settle < 3000: await process_frame
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png("user://bali-main-review.png")
+	if args.size()>2 and args[2]=="sky":
+		var sky:=viewer.atmosphere.sky
+		var original:=GSSkySettings.snapshot(sky)
+		var atlas:RID=viewer.rasterizer.descriptors.splats.rid
+		var population:=viewer.total_splats_to_load
+		var poses:=[first.global_transform,second.global_transform]
+		var grade:=GSColorSettings.snapshot(viewer.config)
+		var ui=scene.get_node("ProductionUI")
+		var lights=ui.get_node("%LightingPanel")
+		ui._toggle_panel(lights)
+		lights.get_node("%Tabs").current_tab=1
+		lights.get_node("%SkyControls").get_node("%Looks").item_selected.emit(3)
+		await create_timer(1.5).timeout
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png("user://bali-sky-studio.png")
+		check(sky.current_time!=original.current_time and not viewer.is_loading() and atlas==viewer.rasterizer.descriptors.splats.rid and population==viewer.total_splats_to_load,"live sky changes preserve the complete resident Gaussian atlas")
+		viewer.atmosphere.cancel()
+		lights.hide()
+		check(GSSkySettings.snapshot(sky)==original and grade==GSColorSettings.snapshot(viewer.config) and poses==[first.global_transform,second.global_transform],"cancel restores the sky without moving or recoloring either asset")
 	var before := first.global_transform
 	second.global_transform = Transform3D(Basis.from_euler(Vector3(0.3, -0.4, 0.6)).scaled(Vector3(0.7, 0.9, 1.1)), Vector3(3, 2, -4))
 	await process_frame

@@ -1,0 +1,227 @@
+{
+  "schema_version": 1,
+  "qualified_at_utc": "2026-11-24T23:34:08.002932+00:00",
+  "scope": "Godot 4.7.2 Windows x86_64 RTX 4070 Laptop Vulkan; 1142x648 and 1908x960; actual optimized-template main startup.",
+  "status": {
+    "lighting_panel_containment": "fully implemented",
+    "command_tooltip_ownership": "fully implemented",
+    "contextual_escape_deselection": "fully implemented"
+  },
+  "changes": {
+    "lighting": "Scene-authored child clipping and explicit transparent red bounded HSlider keyboard focus style; existing values/bindings and Sky tab remain.",
+    "tooltips": "One scene-authored, non-interactive in-canvas presenter reads each hovered command button tooltip_text. Native popups are suppressed for this rig, owner transitions hide stale help, text wraps and stays inside the viewport. Toggle drag and command ownership stay unchanged.",
+    "escape": "Existing selection owner clears current GS/native IDs when idle and invalidates pending selection picks. No asset unload, pose or history edit. Drag/placement/Drive/native popup cancellation runs first; text editing, capture and active camera blockers other than mere UI hover retain ownership."
+  },
+  "diagnostic_boundary": "The supplied lighting artifact was not reproduced by the clean fixture alone. A fault-injected child border does reproduce the two escaping black stems when containment is disabled; paired pixels verify that panel clipping contains them. Bounded focus styling removes fallback decoration ambiguity. Native tooltip text was correct for several baseline hovers, while a native popup lost pointer ownership in the camera case; explicit owner/presentation checks now pass for all eight buttons.",
+  "initial_diagnostics": "Retained a test-side invalid node.instance_id access (fixed by using the viewer-owned instance record), the focus-only injection that could not draw in the off-screen window (replaced with observable child borders), and an overly broad busy guard (corrected to allow normal GUI hover while preserving active gestures).",
+  "verified": [
+    "Two escaping border lines visibly reproduced before containment; post-containment outside pixels match within 0.02 RGB distance",
+    "All eight command texts, rapid owner changes, pointer ownership and viewport bounds",
+    "GS/native group deselection with exact pose/count preservation",
+    "Late async pick cannot reselect after Escape",
+    "Gizmo cancel, Drive exit and floating-control gesture precede deselection",
+    "Text/numeric editing retains selection",
+    "Existing placement cancellation, Sky controls, launcher movement, UI scaling and native gizmo suites"
+  ],
+  "preservation_suites": [
+    {
+      "suite": "ui_polish_checks",
+      "resolution": "1142x648",
+      "passed": true,
+      "exit": 0,
+      "seconds": 20.844
+    },
+    {
+      "suite": "ui_polish_checks",
+      "resolution": "1908x960",
+      "passed": true,
+      "exit": 0,
+      "seconds": 21.625
+    },
+    {
+      "suite": "launcher_drag_checks",
+      "resolution": "1142x648",
+      "passed": true,
+      "exit": 0,
+      "seconds": 16.765
+    },
+    {
+      "suite": "launcher_drag_checks",
+      "resolution": "1908x960",
+      "passed": true,
+      "exit": 0,
+      "seconds": 15.516
+    },
+    {
+      "suite": "placement_checks",
+      "resolution": "1142x648",
+      "passed": true,
+      "exit": 0,
+      "seconds": 17.484
+    },
+    {
+      "suite": "sky_controls_checks",
+      "resolution": "1142x648",
+      "passed": true,
+      "exit": 0,
+      "seconds": 13.844
+    },
+    {
+      "suite": "ui_scale_checks",
+      "resolution": "1142x648",
+      "passed": true,
+      "exit": 0,
+      "seconds": 16.265
+    },
+    {
+      "suite": "ui_scale_checks",
+      "resolution": "1908x960",
+      "passed": true,
+      "exit": 0,
+      "seconds": 16.719
+    },
+    {
+      "suite": "native_gizmo_checks",
+      "resolution": "1142x648",
+      "passed": true,
+      "exit": 0,
+      "seconds": 17.547
+    }
+  ],
+  "final_followups": [
+    "ui-polish-1142-final.log",
+    "ui-polish-1908-qualified.log"
+  ],
+  "package": {
+    "path": "F:\\PXRFusion-builds\\ui-polish-startup",
+    "source_snapshot": "F:\\PXRFusion-builds\\ui-polish-temp\\gs-package-source-x66w5y1m",
+    "product_sources_match": true,
+    "engine_sha256": "d34d36f3be1a6c49c56525ae86469b92e4f417ddf0b43cf00dd80c385c4b0562",
+    "pck_sha256": "7ad4aadc12641905f4080586bfe9eb0e4b894fa50cde84a80b4cb5ca63ac8cd6",
+    "main_startup_passed": true
+  },
+  "source_sha256": {
+    "modules/gaussian_splatting/UI/LightingPanel.tscn": "f64d5cda1e266298bcf9ab52cf38fb3fea1dc16b664df377bb923ab77f938225",
+    "modules/gaussian_splatting/UI/ViewerTheme.tres": "feef8fe777c3ad38cea84ed6b73c775e27d38269fed3ba63533c6b1c60b69d0a",
+    "modules/gaussian_splatting/UI/CommandTooltips.gd": "b08cb833468b0ae422e3891d951344188828d6af0900e9044ed91c683f37c204",
+    "modules/gaussian_splatting/UI/CommandTooltips.tscn": "a7137164f367ef242f15482aef9416a5a08d2a5f36949812f2ed8608b1de3e8e",
+    "modules/gaussian_splatting/UI/HudTooltipButton.gd": "441538a9c93946f1f4c4b240842623259ab05b65f42da618004c4eb3c1e64596",
+    "modules/gaussian_splatting/UI/HudButton.gd": "e85bc46d22a37eb4284c3348d085230b5615cf0fd1ff5a3851ca0cb6233ca797",
+    "modules/gaussian_splatting/UI/CommandDock.tscn": "186e9c42ec33f0cafb9e847331345c903d25da78f246a21323def3e0fb7264f3",
+    "modules/gaussian_splatting/UI/ModelTools.tscn": "d7ddd79fdb101f003e3248f3ebeb574444b7da919952b7ac59fee8fcb9c1e916",
+    "modules/gaussian_splatting/UI/ProductionUI.tscn": "14aad19859e13a34a0edf6c040bff9cbb9197f9d61527014215ef83b57dceba3",
+    "modules/gaussian_splatting/UI/ProductionUI.gd": "c59dbca6598493159f1c1b4b0b03f2e45af4f779559b0d816a3bfe0924215a25",
+    "modules/gaussian_splatting/utils/scripts/gaussian_splatting_viewer.gd": "ea7931e00268f285e36d30af77962bc0ee477f619874f2932400c9e4406e3752"
+  },
+  "boundaries": [
+    "No GS decoding, atlas budgets, depth composition, collision geometry or provider permissions were changed.",
+    "Earlier qualified releases retained. This follow-up does not repeat full-data/native inference or other-platform qualification.",
+    "Local source edits only; no new GitHub commit/push was requested for these three fixes."
+  ],
+  "evidence": {
+    "export.log": {
+      "sha256": "0c5321720767823334e2fa3d8a54668c4a97310f5fd7a6e6352e4557def89727",
+      "bytes": 171463
+    },
+    "initial-diagnostic-ui-polish-1142-qualified.log": {
+      "sha256": "38f58f91ec49cbdcc9b5812be0bc4436f782f5c2838ad6f336892ed6aa8b495d",
+      "bytes": 4519
+    },
+    "initial-diagnostic-ui-polish-1908.log": {
+      "sha256": "e665aaf04371e812a6a99e392c95923b6fa89782f616268743c68b0f2ae47289",
+      "bytes": 4439
+    },
+    "initial-diagnostic-ui-polish-before.log": {
+      "sha256": "6e810d30ffabb87371a0e7d58159b4f5b419aaf5ed5c02ede096642e77475854",
+      "bytes": 61726
+    },
+    "initial-diagnostic-ui-polish-first-fix.log": {
+      "sha256": "be2c4c1abed19a04db0dec70df401cb8679b07695ea1a38e500693caf48ae617",
+      "bytes": 19083
+    },
+    "initial-diagnostic-ui-polish-focused-before.log": {
+      "sha256": "676daf03e069d55551899a97cc59c87c61870d1f5997a56f344875874eb2adf1",
+      "bytes": 2965
+    },
+    "launcher_drag_checks-1142x648.log": {
+      "sha256": "6ef886360ee4cc6c209b176f54b6f4bb12574cbbd07e8e88b2f22ce454aefca3",
+      "bytes": 1956
+    },
+    "launcher_drag_checks-1908x960.log": {
+      "sha256": "6ef886360ee4cc6c209b176f54b6f4bb12574cbbd07e8e88b2f22ce454aefca3",
+      "bytes": 1956
+    },
+    "main-startup-host.log": {
+      "sha256": "6fccdb64738736919eac1727d5dc6b42a6701e198ad6d9d025ad1fee24cfbad4",
+      "bytes": 649
+    },
+    "main-startup.log": {
+      "sha256": "265a9c9739058f5308c3a62acf62104a99e22600b6b95fd62eda2e55ae0eb54a",
+      "bytes": 611
+    },
+    "native_gizmo_checks-1142x648.log": {
+      "sha256": "6a2df038844604238e5a547fcfca7852328ab6128503ebad9be670616c3388f0",
+      "bytes": 3226
+    },
+    "package-receipt.json": {
+      "sha256": "eea8a63092c9d78dddd626ea3de227e0bbbf3e7013030a832b90561ab9636282",
+      "bytes": 16699
+    },
+    "placement_checks-1142x648.log": {
+      "sha256": "528d337ffed6c2e517238a3e9d3344c9f5f78c1408fe9b4905903eb171cf67f8",
+      "bytes": 5671
+    },
+    "reported-1.png": {
+      "sha256": "9f65a234a8c943a6d14f61e9b81e2a85e4b4818509bb3f5fd0d045f4fe43312b",
+      "bytes": 2552852
+    },
+    "reported-2.png": {
+      "sha256": "53c5f1a1b0e1c8135348ddcfa6e7635a470ae97f406c5cdbd31554185811b1c1",
+      "bytes": 2740681
+    },
+    "reported-3.png": {
+      "sha256": "6c0209838c42d5097d7d2e9b56285714105c338a25348a47734c54e30044486c",
+      "bytes": 2859926
+    },
+    "results.json": {
+      "sha256": "7f20ee87496d12cac308db55dd982fa7491ffc44f11b818ebe4c4232dcd53694",
+      "bytes": 1241
+    },
+    "sky_controls_checks-1142x648.log": {
+      "sha256": "9b790a83bc102988ba71d766ff8d0348510b6e51bdbd05878bcfe0f99ef74302",
+      "bytes": 2598
+    },
+    "ui-polish-1142-final.log": {
+      "sha256": "b74535a43d0dfc5edab4cd9a2407bbf0a4dd7b19191ed80206cd19f67c573c0c",
+      "bytes": 4519
+    },
+    "ui-polish-1908-qualified.log": {
+      "sha256": "2f7ce9be1d2981a822302d72a6dde9deba5c6cdf811104c6cb49b3bd42f36b26",
+      "bytes": 4519
+    },
+    "ui-polish-lighting.png": {
+      "sha256": "68d47e6c0c0bb1a4c1d4a67d767ed298b86f5dbbae11d4f415b80137b7ef2092",
+      "bytes": 1940980
+    },
+    "ui-polish-tooltip.png": {
+      "sha256": "5fdf9d46bee3572bfe38798fdd917007fe3d2a065347aa88bb5f3ce22124b87e",
+      "bytes": 1842129
+    },
+    "ui_polish_checks-1142x648.log": {
+      "sha256": "d07b702b4916eafcf1cf19f817645fd3738ccdad0e141a408a0dd7d30fccb98d",
+      "bytes": 4439
+    },
+    "ui_polish_checks-1908x960.log": {
+      "sha256": "c02036ce44a006979d0c9c691b2b82d88d5d9051d62b70421b2880bb7249a6f5",
+      "bytes": 4438
+    },
+    "ui_scale_checks-1142x648.log": {
+      "sha256": "55e73a13a2bdd6396779d53c63e3670aafc25a9b4bba6663c85d17d6af4d71dc",
+      "bytes": 2587
+    },
+    "ui_scale_checks-1908x960.log": {
+      "sha256": "aa072c7a557b7e85d31e59b7116feea1c98bbc74c299c7a789641252c8e1a43c",
+      "bytes": 2587
+    }
+  }
+}

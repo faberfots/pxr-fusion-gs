@@ -33,6 +33,7 @@ enum SceneMode { UNKNOWN, OBJECT_MODE, ENVIRONMENT_MODE }
 			call_deferred("_apply_config")
 @export var lighting:GSLightingSettings=GSLightingSettings.new()
 @export var shadow_light:DirectionalLight3D
+var atmosphere:=GSSkySession.new()
 var _shadow_signature:=0
 var _shadow_error:=false
 @export var load_splats_on_ready := true
@@ -413,6 +414,8 @@ func _enter_tree() -> void:
 	add_to_group("gaussian_splat_viewers")
 
 func _ready() -> void:
+	atmosphere.bind(GSSkySettings.node(self))
+	composition_operation_changed.connect(atmosphere.on_composition)
 	_state_machine.state_changed.connect(_on_state_changed)
 	model_registry_changed.connect(func():
 		_force_redraw = true
@@ -1206,6 +1209,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			if event.keycode==KEY_ESCAPE:cancel_model_placement();get_viewport().set_input_as_handled()
 			elif event.keycode in [KEY_ENTER,KEY_KP_ENTER]:request_model_placement();get_viewport().set_input_as_handled()
 		return
+	# Drag/Drive/placement and native popup cancellation consume Escape first.
+	# Idle deselection stays with the existing selection owner and never edits poses.
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE:
+		var focus:=get_viewport().gui_get_focus_owner()
+		if focus is LineEdit or focus is TextEdit or composition_busy or _atlas_migration or Input.mouse_mode==Input.MOUSE_MODE_CAPTURED:return
+		if camera_controller and camera_controller.is_movement_blocked_by_others("godot_ui"):return
+		if not selected_model_ids.is_empty() or _selection_pick_request>=0:
+			_selection_pick_request=-1;_left_press=Vector2.INF
+			select_model_ids([])
+			get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("toggle_load_zone"):
 		show_load_zone = not show_load_zone
 		get_viewport().set_input_as_handled()
@@ -1708,7 +1722,7 @@ func load_mesh_from_path(path:String,replace_scene:bool=false,kind:int=GaussianS
 	if history:history.add_file(path)
 	return node
 func _initialize_mesh_lighting()->void:
-	if _mesh_models.size()==1 and GSSkySettings.soft_mesh_lighting(GSSkySettings.node(self),true):
+	if _mesh_models.size()==1 and atmosphere.editable() and not atmosphere.dirty() and GSSkySettings.soft_mesh_lighting(atmosphere.sky,true):
 		composition_progress.emit("Mesh ready · soft sky fill applied. Lighting > Sky & time adjusts it.")
 func _begin_mesh_placement(path:String,point:Vector2,kind:int,replace_scene:bool)->Error:
 	var check:=GSSceneImportJob.source_files(path)

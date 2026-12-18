@@ -100,7 +100,7 @@ expand_icon = true
 unique_name_in_owner = true
 custom_minimum_size = Vector2(39, 33)
 layout_mode = 2
-tooltip_text = "5 · Godot transform gizmo · arrows move, rings rotate, cubes scale. The center cube scales uniformly. Ctrl snaps; Shift uses finer snapping. Esc or right-click cancels."
+tooltip_text = "5 · Godot transform gizmo · arrows move, rings rotate, cubes scale. The center cube scales uniformly. Ctrl snaps; Shift refines. Esc cancels a drag; when idle, Esc deselects. Right-click also cancels a drag."
 toggle_mode = true
 text = "XYZ"
 

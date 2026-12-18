@@ -40,7 +40,7 @@ func _enter_tree() -> void:
 	$Surface/ModelTransformControls.viewer=viewer
 	$Surface/ModelTransformControls.layout_host=self
 	$Surface/PlacementHUD.viewer=viewer
-	$Surface/LightingPanel.get_node("%SkyControls").sky=viewer.get_parent().get_node_or_null("Sky3D") as Sky3D
+	$Surface/LightingPanel.get_node("%SkyControls").session=viewer.atmosphere
 func _ready() -> void:
 	if not is_instance_valid(viewer):hide();return
 	GSUiScale.apply(load_zone_panel)
@@ -70,7 +70,10 @@ func _ready() -> void:
 		%ImportModeHelp.text="Start fresh · current models will be replaced." if enabled else "Add to this scene · existing models stay in place."
 	)
 	%LightingPanel.get_node("%Tabs").set_tab_title(1,"Sky & time")
+	%LightingPanel.get_node("%Tabs").use_hidden_tabs_for_min_size=false
+	%LightingPanel.get_node("%Tabs").tab_changed.connect(func(_tab):%LightingPanel._reflow())
 	var dock:GSCommandDock=%MainControls
+	%CommandTooltips.bind(dock)
 	dock.get_node("%ColorButton").pressed.connect(func():_toggle_panel(color_panel))
 	for pair in [["CameraButton",%CameraPanel],["SettingsButton",%SettingsPanel],["LightingButton",%LightingPanel]]:
 		var panel:GSFloatingPanel=pair[1]
@@ -116,6 +119,17 @@ func _ready() -> void:
 	%LightingPanel.get_node("%ShadowResolution").item_selected.connect(func(index):viewer.lighting.shadow_resolution=[256,512,1024][index])
 	viewer.model_registry_changed.connect(_update_population)
 	_update_population()
+func _shortcut_input(event:InputEvent)->void:
+	if not event is InputEventKey or not event.pressed or event.echo or event.keycode!=KEY_L:return
+	if not event.is_command_or_control_pressed() or not event.shift_pressed or event.alt_pressed:return
+	if not visible or _dialog_open or not is_instance_valid(viewer) or viewer.composition_busy or viewer.placement_active or viewer.model_navigation_active:return
+	var focus:=get_viewport().gui_get_focus_owner()
+	if focus is LineEdit or focus is TextEdit or Input.mouse_mode==Input.MOUSE_MODE_CAPTURED:return
+	%MainControls.set_expanded(false)
+	%LightingPanel.get_node("%Tabs").current_tab=1
+	if not %LightingPanel.visible:_toggle_panel(%LightingPanel)
+	get_viewport().set_input_as_handled()
+
 func _toggle_panel(panel:Control)->void:
 	if not panel.visible:
 		for other in [color_panel,%CameraPanel,%SettingsPanel,%LightingPanel]:
