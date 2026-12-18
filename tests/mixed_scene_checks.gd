@@ -171,13 +171,19 @@ func contract_checks(scene:Node,viewer:GaussianSplattingViewer)->void:
 	floor_mesh.hide();gs.show();gs.position.y=2;await settle()
 	cursor=viewer.get_camera().unproject_position(Vector3(0,2,0))
 	viewer.begin_model_placement(floor_path,cursor,GaussianSplat.ImportKind.OBJECT)
-	await wait_placement(viewer);await settle(0.6)
+	await wait_placement(viewer)
+	# Mesh readiness precedes the asynchronous surface readback on software Vulkan.
+	var surface_deadline:=Time.get_ticks_msec()+15000
+	while viewer.placement_active and viewer.get_placement_state().surface!="GS surface" and Time.get_ticks_msec()<surface_deadline:
+		await process_frame
 	var placement:=viewer.get_placement_state();print("NATIVE ON GS PLACEMENT ",placement)
 	viewer.request_model_placement()
-	var place_deadline:=Time.get_ticks_msec()+5000
+	var place_deadline:=Time.get_ticks_msec()+15000
 	while viewer.placement_active and Time.get_ticks_msec()<place_deadline:await process_frame
 	if viewer.placement_active:print("Placement still active ",viewer.get_placement_state())
 	check(placement.surface=="GS surface" and not viewer.placement_active and viewer.get_selected_asset() is GSSceneMesh,"the same placement workflow places a native mesh on a GS surface")
+	var placed:=viewer.get_selected_asset()
+	check(placed is GSSceneMesh and absf(viewer.get_asset_world_bounds(placed).position.y-2.0)<0.03,"the confirmed mesh rests on the scan two metres above the reference floor")
 	viewer._clear_scene_and_reset_atlas();await settle()
 	floor_mesh=await viewer.load_mesh_from_path(floor_path,false,GaussianSplat.ImportKind.OBJECT);floor_mesh.transform_locked=true
 	viewer.camera_controller.position_camera_at(Vector3(0,5,5),Vector3(0,1,0));await settle()

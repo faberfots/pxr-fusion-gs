@@ -1124,6 +1124,7 @@ func _process(delta: float) -> void:
 		var record: Dictionary = _records[id]
 		var node = record.node.get_ref()
 		if not is_instance_valid(node):
+			if placement_active:_placement.invalidate_pick()
 			_release_record(record)
 			_records.erase(id)
 			continue
@@ -1131,6 +1132,7 @@ func _process(delta: float) -> void:
 			continue
 		var effective: bool = node.is_visible_in_tree()
 		if basis_changed or not record.transform.is_equal_approx(node.global_transform) or effective != record.visible:
+			if placement_active and (basis_changed or node!=_placement.model):_placement.invalidate_pick()
 			_asset_revision+=1
 			record.transform = node.global_transform
 			record.visible = effective

@@ -26,7 +26,6 @@ var _gs:=Vector3.INF
 var _gs_cursor:=Vector2.INF
 var _gs_pose:=Transform3D.IDENTITY
 var _gs_lens:Array=[]
-var _gs_time:=0
 var _waiting:=false
 var _request_id:=-1
 var _request_cursor:=Vector2.INF
@@ -109,8 +108,12 @@ func accept_pick(request_id:int,instance_id:int,point:Vector3)->void:
 	var camera:Camera3D=viewer.get_camera()
 	if not camera or not matches(camera,_request_cursor,_request_pose,_request_lens):
 		_confirm=false;_resolved=false;return
+	# A dropped or overflowing frame is not evidence that the cursor hit empty space.
+	if instance_id<0:
+		if _confirm:refuse("Surface unavailable · try again when the view is ready")
+		return
 	_gs=point if instance_id>0 and point.is_finite() else Vector3.INF
-	_gs_cursor=_request_cursor;_gs_pose=_request_pose;_gs_lens=_request_lens;_gs_time=Time.get_ticks_msec()
+	_gs_cursor=_request_cursor;_gs_pose=_request_pose;_gs_lens=_request_lens
 	if _confirm:_resolved=true
 func update()->void:
 	if not is_instance_valid(model):viewer.cancel_model_placement();return
@@ -128,10 +131,12 @@ func update()->void:
 	var now:=Time.get_ticks_msec()
 	target=_base if matches(camera,_base_cursor,_base_pose,_base_lens) else Vector3.INF
 	surface=_base_surface
-	if _gs.is_finite() and now-_gs_time<600 and matches(camera,_gs_cursor,_gs_pose,_gs_lens):
+	# Retain a matching preview across slow readbacks. Source edits invalidate it,
+	# and confirmation always requests a fresh hit before committing.
+	var needs_pick:=needs_gs_pick()
+	if needs_pick and _gs.is_finite() and matches(camera,_gs_cursor,_gs_pose,_gs_lens):
 		var origin:=camera.project_ray_origin(cursor)
 		if _base_surface=="Reference floor" or not target.is_finite() or origin.distance_to(_gs)<origin.distance_to(target)+0.01:target=_gs;surface="GS surface"
-	var needs_pick:=needs_gs_pick()
 	if _waiting and now-_request_time>5000:_waiting=false;viewer.rasterizer.cancel_pick()
 	if needs_pick and viewer.get_viewport().get_visible_rect().has_point(cursor) and not _waiting and (_force_pick or now-_request_time>=100):
 		_force_pick=false;_waiting=true;_request_cursor=cursor;_request_pose=camera.global_transform;_request_lens=lens(camera);_request_time=now

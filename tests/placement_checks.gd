@@ -63,6 +63,14 @@ func run()->void:
 	check(source.global_transform.is_equal_approx(source_pose) and viewer.get_camera().global_transform.is_equal_approx(camera_pose),"placement preview preserves the existing model and camera view")
 	check(await viewer.save_composition("user://pending-placement.pxrscene")==ERR_BUSY,"saving cannot capture an unfinished hidden placement")
 	root.get_texture().get_image().save_png("user://placement-preview.png")
+	# Deliver an invalid frame through the same callback used for GPU overflow.
+	# The next actual click must still request a fresh result and succeed.
+	viewer.request_model_placement()
+	var session:GSPlacementSession=viewer._placement
+	session.update()
+	viewer._on_model_pick_completed(session._request_id,-1,Vector3.INF)
+	session.update()
+	check(viewer.placement_active and not session._confirm and not session.feedback.is_empty() and session.surface=="GS surface","invalid GPU frames refuse confirmation without dropping the preview to the floor")
 	click(pixel)
 	check(await wait_placed(viewer),"left click confirms placement after resolving its current surface")
 	check(pending.visible and contact(viewer,pending).distance_to(surface_point)<0.12,"base-centre anchor lands on the chosen GS point")

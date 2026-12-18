@@ -23,6 +23,15 @@ func run()->void:
 	var dock:GSCommandDock=ui.get_node("%MainControls");dock.hide()
 	ui._toggle_panel(lighting);await settle();lighting.position=Vector2(30,35);lighting._placed=true;await settle()
 	var slider:HSlider=lighting.get_node("%ShadowStrength")
+	# Keep the sampled pixels stable while the live sky animates behind the HUD.
+	# As a sibling behind the panel, this cannot conceal a leaking slider border.
+	var backdrop:=ColorRect.new()
+	backdrop.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	backdrop.color=Color(0.75,0.8,0.9)
+	var surface:=lighting.get_parent()
+	surface.add_child(backdrop)
+	surface.move_child(backdrop,lighting.get_index())
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	slider.grab_focus();await settle()
 	var clean:=root.get_texture().get_image()
 	# Fault-inject an overflowing child border at the actual slider edges.
@@ -52,6 +61,7 @@ func run()->void:
 	check(leak_difference>0.1,"the pixel fixture reproduces the uncontained black vertical borders")
 	check(difference<0.02,"focused lighting controls cannot paint vertical stems below the panel")
 	for line in overflow:line.free()
+	backdrop.free()
 	await settle()
 	var focus:StyleBoxFlat=slider.get_theme_stylebox("focus")
 	check(focus.bg_color.a==0 and focus.border_color.r>focus.border_color.g and focus.expand_margin_bottom==0,"sliders retain a bounded visible keyboard focus indication")
