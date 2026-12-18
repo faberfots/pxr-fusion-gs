@@ -80,8 +80,9 @@ func _ready() -> void:
 		var panel:GSFloatingPanel=pair[1]
 		dock.get_node("%"+pair[0]).pressed.connect(_toggle_panel.bind(panel))
 		panel.get_node("%Close").pressed.connect(panel.hide)
-	for name in ["LoadFileButton","SceneManagerButton","ColorButton","LightingButton","CameraButton","SettingsButton","CognitiveButton"]:
+	for name in GSCommandDock.COMMANDS:
 		dock.get_node("%"+name).pressed.connect(func():dock.set_expanded(false))
+	%CommandSearch.bind(dock,viewer,_open_sky)
 	for panel in [dock,color_panel,%CameraPanel,%SettingsPanel,%LightingPanel]:
 		panel.drag_changed.connect(func(active):viewer.set_camera_blocker("floating_"+panel.layout_id,active))
 	%CameraPanel.get_node("%Home").pressed.connect(func():viewer.home_view())
@@ -122,15 +123,21 @@ func _ready() -> void:
 	viewer.selection_changed.connect(func(_id):_sync_drive(viewer.get_model_navigation_state()))
 	_update_population()
 func _shortcut_input(event:InputEvent)->void:
-	if not event is InputEventKey or not event.pressed or event.echo or event.keycode!=KEY_L:return
-	if not event.is_command_or_control_pressed() or not event.shift_pressed or event.alt_pressed:return
+	if not event is InputEventKey or not event.pressed or event.echo:return
+	if not event.is_command_or_control_pressed() or event.alt_pressed:return
 	if not visible or _dialog_open or not is_instance_valid(viewer) or viewer.composition_busy or viewer.placement_active or viewer.model_navigation_active:return
 	var focus:=get_viewport().gui_get_focus_owner()
-	if focus is LineEdit or focus is TextEdit or Input.mouse_mode==Input.MOUSE_MODE_CAPTURED:return
+	if focus is LineEdit or focus is TextEdit or Input.mouse_mode==Input.MOUSE_MODE_CAPTURED or transform_controls.dragging:return
+	if event.keycode==KEY_K and not event.shift_pressed:%CommandSearch.open()
+	elif event.keycode==KEY_L and event.shift_pressed:_open_sky()
+	else:return
+	get_viewport().set_input_as_handled()
+
+func _open_sky()->void:
+	if %MainControls.get_node("%LightingButton").disabled:return
 	%MainControls.set_expanded(false)
 	%LightingPanel.get_node("%Tabs").current_tab=1
 	if not %LightingPanel.visible:_toggle_panel(%LightingPanel)
-	get_viewport().set_input_as_handled()
 
 func _toggle_panel(panel:Control)->void:
 	if not panel.visible:

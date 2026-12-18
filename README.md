@@ -14,6 +14,8 @@ The complete finding-by-finding implementation status is in [REMEDIATION_STATUS.
 
 ## Using the viewer
 
+- Press **Ctrl+K** to find a command. Try **clouds**, **camera** or **gizmo**. Use ↑ and ↓ to choose, Enter to open and Esc to close.
+- If an original has moved, [choose a folder and review matching files](docs/MIXED_SCENES.md#recover-moved-originals) before opening your scene.
 - Open **Lighting → Sky & time** or press **Ctrl+Shift+L**. Type a time like **16:45**, drag the daylight strip, or choose **Atmosphere → Golden Hour**. [Sky3D controls, presets and scene saving](docs/SKY_STUDIO.md).
 - Load Gaussian PLY/GSRES or native GLB/glTF from the load panel or drop a file. Loading appends by default; the explicit Clear scene option replaces this viewer's models.
 - Right-drag for free look; use WASD/QE to move. Left-drag orbits the focus point. Clicking a visible Gaussian requests an asynchronous world-space pick.

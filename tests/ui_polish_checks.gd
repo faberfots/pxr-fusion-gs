@@ -2,6 +2,18 @@ extends "res://tests/native_gizmo_checks.gd"
 ## Actual clipping/pointer presentation and contextual Escape, in the real main scene.
 func key(code:int)->void:
 	var event:=InputEventKey.new();event.keycode=code;event.physical_keycode=code;event.pressed=true;root.push_input(event,true)
+func shortcut_search()->void:
+	var event:=InputEventKey.new()
+	event.keycode=KEY_K;event.ctrl_pressed=true;event.pressed=true
+	root.push_input(event,true)
+	event.pressed=false;root.push_input(event,true)
+func type_query(text:String)->void:
+	for character in text:
+		var event:=InputEventKey.new()
+		event.keycode=character.to_upper().unicode_at(0)
+		event.unicode=character.unicode_at(0)
+		event.pressed=true;root.push_input(event,true)
+		event.pressed=false;root.push_input(event,true)
 func run()->void:
 	var scene:Node=load("res://main.tscn").instantiate();scene.get_node("DemoUIController").show_ui=false
 	root.add_child(scene);scene.get_node("DemoUIController").set_process(false)
@@ -89,5 +101,32 @@ func run()->void:
 	check(viewer.selected_model_id==mesh.model_id,"Escape in a text or numeric editor leaves scene selection intact")
 	settings.hide();root.gui_release_focus();key(KEY_ESCAPE);await settle()
 	check(viewer.selected_model_ids.is_empty(),"a subsequent idle Escape deselects the model")
+	viewer.select_model_id(mesh.model_id)
+	shortcut_search();await settle()
+	var search=ui.get_node("%CommandSearch")
+	var query:LineEdit=search.get_node("%Query")
+	var results:ItemList=search.get_node("%Results")
+	check(search.visible and query.has_focus() and viewer.camera_controller.is_movement_blocked(),"Ctrl+K focuses search and protects scene navigation")
+	check(results.item_count==GSCommandDock.COMMANDS.size()+1 and root.get_visible_rect().encloses(GSUiScale.screen_rect(search.get_node("%Card"))),"search lists every orbit command and the Sky shortcut within the viewport")
+	root.get_texture().get_image().save_png("user://ui-command-search.png")
+	key(KEY_DOWN)
+	check(results.get_selected_items().has(1),"arrow keys move between command results")
+	key(KEY_UP)
+	dock.get_node("%LoadFileButton").disabled=true
+	key(KEY_ENTER);await settle()
+	check(search.visible and not viewer.show_load_zone and search.get_node("%Help").text.contains("Finish"),"search rechecks availability when the underlying command becomes disabled")
+	dock.get_node("%LoadFileButton").disabled=false
+	key(KEY_ESCAPE);await settle()
+	check(not search.visible and viewer.selected_model_id==mesh.model_id,"Escape dismisses search without losing selection")
+	shortcut_search();await settle()
+	type_query("clouds");await settle()
+	check(results.item_count==1 and results.get_item_metadata(0)=="SkyTime","natural search terms reveal Sky3D without navigating panels")
+	key(KEY_ENTER);await settle()
+	check(not search.visible and lighting.visible and lighting.get_node("%Tabs").current_tab==1,"Enter opens the existing Sky and time workspace")
+	lighting.hide();root.gui_release_focus()
+	shortcut_search();await settle()
+	type_query("cmra");await settle()
+	key(KEY_ENTER);await settle()
+	check(ui.get_node("%CameraPanel").visible and not search.visible,"fuzzy search executes the existing camera command")
 	scene.free();await process_frame
 	print("UI POLISH COMPLETE: ",failures.size()," failures");quit(0 if failures.is_empty() else 1)

@@ -6,6 +6,15 @@ var _launcher_moved:=false
 var _launcher_start:=Vector2.ZERO
 var _launcher_position:=Vector2.ZERO
 const DRAG_THRESHOLD:=6.0
+const COMMANDS:={
+	"LoadFileButton":"Import",
+	"SceneManagerButton":"Scene navigator",
+	"ColorButton":"Image studio",
+	"LightingButton":"Lighting",
+	"CameraButton":"Camera",
+	"SettingsButton":"Workspace settings",
+	"CognitiveButton":"Cortex Intelligence",
+}
 func _ready()->void:
 	super._ready()
 	%Toggle.pressed.connect(func():set_expanded(not expanded))
@@ -18,7 +27,7 @@ func set_expanded(value:bool,persist:bool=true)->void:
 	var old_right:=position.x+GSUiScale.extent(self).x
 	expanded=value
 	%Actions.visible=value;%Population.visible=value
-	%Toggle.tooltip_text=("Collapse" if value else "Open")+" command orbit · hold left click and drag to move"
+	%Toggle.tooltip_text=("Collapse" if value else "Open")+" command orbit · drag to move · Ctrl+K to search"
 	$Body.custom_minimum_size=Vector2(380,400) if value else Vector2(96,100)
 	%Toggle.position=Vector2(126,146) if value else Vector2.ZERO
 	%Toggle.size=Vector2(128,128) if value else Vector2(96,96)

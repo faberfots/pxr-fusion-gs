@@ -1,0 +1,119 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://modules/gaussian_splatting/UI/CommandSearch.gd" id="search"]
+[ext_resource type="Theme" path="res://modules/gaussian_splatting/UI/ViewerTheme.tres" id="theme"]
+
+[sub_resource type="StyleBoxFlat" id="card"]
+content_margin_left = 22.0
+content_margin_top = 18.0
+content_margin_right = 22.0
+content_margin_bottom = 18.0
+bg_color = Color(0.026, 0.051, 0.086, 0.96)
+border_width_left = 1
+border_width_top = 3
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.93, 0.2, 0.22, 0.85)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+shadow_color = Color(0, 0, 0, 0.42)
+shadow_size = 18
+
+[sub_resource type="StyleBoxEmpty" id="clear"]
+
+[sub_resource type="StyleBoxFlat" id="active"]
+bg_color = Color(0.26, 0.095, 0.137, 1)
+border_width_left = 4
+border_color = Color(1, 0.25, 0.25, 1)
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+
+[node name="CommandSearch" type="CanvasLayer"]
+layer = 110
+visible = false
+script = ExtResource("search")
+
+[node name="Shade" type="ColorRect" parent="."]
+unique_name_in_owner = true
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.003, 0.012, 0.026, 0.33)
+theme = ExtResource("theme")
+
+[node name="Card" type="PanelContainer" parent="Shade"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_right = 650.0
+offset_bottom = 548.0
+mouse_filter = 0
+theme_override_styles/panel = SubResource("card")
+
+[node name="Body" type="VBoxContainer" parent="Shade/Card"]
+layout_mode = 2
+
+[node name="Heading" type="HBoxContainer" parent="Shade/Card/Body"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Title" type="Label" parent="Shade/Card/Body/Heading"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 20
+text = "Find a command"
+
+[node name="Count" type="Label" parent="Shade/Card/Body/Heading"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.99, 0.42, 0.42, 1)
+theme_override_font_sizes/font_size = 16
+text = "08"
+
+[node name="Dismiss" type="Button" parent="Shade/Card/Body/Heading"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Esc"
+tooltip_text = "Close search without changing your selection"
+
+[node name="Query" type="LineEdit" parent="Shade/Card/Body"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+theme_override_font_sizes/font_size = 19
+placeholder_text = "Search tools, sky, camera…"
+clear_button_enabled = true
+
+[node name="Results" type="ItemList" parent="Shade/Card/Body"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+focus_mode = 0
+theme_override_font_sizes/font_size = 18
+theme_override_colors/font_color = Color(0.82, 0.88, 0.95, 1)
+theme_override_constants/line_separation = 2
+theme_override_constants/v_separation = 8
+theme_override_constants/icon_margin = 14
+theme_override_constants/item_margin = 5
+theme_override_styles/panel = SubResource("clear")
+theme_override_styles/selected = SubResource("active")
+theme_override_styles/selected_focus = SubResource("active")
+fixed_icon_size = Vector2i(30, 30)
+
+[node name="Help" type="Label" parent="Shade/Card/Body"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 45)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.66, 0.82, 0.91, 1)
+theme_override_font_sizes/font_size = 16
+vertical_alignment = 1
+autowrap_mode = 2
+
+[node name="Keys" type="Label" parent="Shade/Card/Body"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.57, 0.68, 0.76, 1)
+theme_override_font_sizes/font_size = 15
+text = "↑ ↓   Navigate        Enter   Open        Esc   Close"

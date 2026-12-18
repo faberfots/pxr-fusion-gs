@@ -10,6 +10,7 @@
 [ext_resource type="PackedScene" uid="uid://bvcd8qkkoe1o1" path="res://modules/gaussian_splatting/UI/LightingPanel.tscn" id="8"]
 [ext_resource type="PackedScene" path="res://modules/gaussian_splatting/UI/PlacementHUD.tscn" id="placement"]
 [ext_resource type="PackedScene" path="res://modules/gaussian_splatting/UI/CommandTooltips.tscn" id="tooltips"]
+[ext_resource type="PackedScene" path="res://modules/gaussian_splatting/UI/CommandSearch.tscn" id="search"]
 
 [sub_resource type="StyleBoxFlat" id="status"]
 content_margin_left = 16.0
@@ -212,3 +213,6 @@ use_native_dialog = true
 [node name="StatusTimer" type="Timer" parent="." unique_id=1918829536]
 unique_name_in_owner = true
 one_shot = true
+
+[node name="CommandSearch" parent="." instance=ExtResource("search")]
+unique_name_in_owner = true
