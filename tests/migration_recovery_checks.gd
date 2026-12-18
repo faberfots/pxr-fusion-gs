@@ -15,12 +15,7 @@ func check(value:bool,label:String)->void:
 	print("PASS " if value else "FAIL ",label)
 	if not value:failures.append(label)
 func settle(viewer:GaussianSplattingViewer)->bool:
-	var started:=Time.get_ticks_msec()
-	var i:=0
-	while Time.get_ticks_msec()-started<120000:
-		await process_frame
-		i+=1
-		if i>2 and not viewer.is_loading() and not viewer._applying_config and not viewer._queued_configuration and not viewer._atlas_migration:return true
+	if await Checks.wait_for_configuration(viewer):return true
 	check(false,"migration completes before reading its renderer resources")
 	viewer.free();quit(1);return false
 func bytes_for(viewer:GaussianSplattingViewer,node:GaussianSplat)->PackedByteArray:

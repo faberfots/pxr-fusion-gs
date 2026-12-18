@@ -59,7 +59,14 @@ if os.name == 'nt':
     startup.wShowWindow = 0
 def run(extra, timeout):
     command = [args.godot, '--path', str(candidate), '--audio-driver', 'Dummy'] + extra
-    result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout, startupinfo=startup)
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout, startupinfo=startup)
+    except subprocess.TimeoutExpired as error:
+        print(f'Godot timed out after {timeout} seconds during {extra}', file=sys.stderr)
+        for output in (error.stdout, error.stderr):
+            if output:
+                print(output[-8192:].decode('utf-8', errors='replace'), file=sys.stderr)
+        return 124
     print(result.stdout, result.stderr, flush=True)
     print("Process exit:", result.returncode, flush=True)
     if "ERROR:" in result.stderr or "ERROR:" in result.stdout: return 1

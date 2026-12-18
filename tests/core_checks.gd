@@ -1,5 +1,17 @@
 extends SceneTree
 var failures: Array[String] = []
+static func wait_for_configuration(viewer:GaussianSplattingViewer)->bool:
+	# Configuration applies on a deferred call and may await a disk checkpoint.
+	# Frames are not a clock, especially on an uncapped 64-pixel viewport.
+	var deadline:=Time.get_ticks_msec()+120000
+	var tree:=viewer.get_tree()
+	while Time.get_ticks_msec()<deadline:
+		await tree.process_frame
+		if not is_instance_valid(viewer):return false
+		if not viewer.is_loading() and not viewer._applying_config and not viewer._queued_configuration and not viewer._atlas_migration and viewer._applied_config and viewer.config.gpu_signature()==viewer._applied_config.gpu_signature():
+			return true
+	return false
+
 func check(condition: bool, label: String) -> void:
 	if not condition: failures.append(label)
 	print("PASS " if condition else "FAIL ", label)

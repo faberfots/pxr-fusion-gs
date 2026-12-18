@@ -7,10 +7,15 @@ func check(value: bool, label: String) -> void:
 func _initialize() -> void:
 	call_deferred("run")
 func drain(viewer: GaussianSplattingViewer) -> void:
-	for frame in range(300):
+	var deadline:=Time.get_ticks_msec()+30000
+	while Time.get_ticks_msec()<deadline:
 		await process_frame
 		if not viewer.is_loading(): return
 	check(false, "load deadline")
+func settle(viewer:GaussianSplattingViewer)->bool:
+	if await Checks.wait_for_configuration(viewer):return true
+	check(false,"configuration completed before the next operation")
+	viewer.free();quit(1);return false
 func run() -> void:
 	var first := Checks.fixture("user://one.ply", 3)
 	var second := Checks.fixture("user://two.ply", 7)
@@ -60,16 +65,14 @@ func run() -> void:
 	var pose := again.global_transform
 	var original_data: PackedByteArray = viewer.rasterizer._sync(func(): return viewer.rasterizer.context.device.buffer_get_data(viewer.rasterizer.descriptors.splats.rid,again.buffer_offset,again.splat_count*240))
 	viewer.config.tile_size = 8
-	for i in range(60):
-		await process_frame
-		if not viewer._applying_config and not viewer._queued_configuration and i>2: break
-	check(viewer.config.gpu_signature() != previous_signature and again.is_loaded, "populated atlas migrates to new structural settings")
+	if not await settle(viewer):return
+	check(viewer.config.gpu_signature() != previous_signature and viewer.rasterizer.config.tile_size==8 and again.is_loaded, "populated atlas migrates to new structural settings")
 	check(again.model_id == identity and again.global_transform.is_equal_approx(pose) and viewer.get_selected_model() == again, "atlas migration preserves stable model identity, transform and selection")
 	var migrated_data: PackedByteArray = viewer.rasterizer._sync(func(): return viewer.rasterizer.context.device.buffer_get_data(viewer.rasterizer.descriptors.splats.rid,again.buffer_offset,again.splat_count*240))
 	check(migrated_data == original_data, "atlas migration preserves complete Gaussian bytes")
 	var previous_instances := viewer.config.memory_max_instances
 	viewer.config.memory_max_instances = 0
-	for i in range(3): await process_frame
+	if not await settle(viewer):return
 	check(viewer.config.memory_max_instances == previous_instances and again.is_loaded, "invalid migration rolls back without unloading content")
 
 	var camera := viewer.get_camera()
@@ -93,7 +96,7 @@ func run() -> void:
 	var rejected := viewer.load_new_splat_from_path(bad_path)
 	var accepted := viewer.load_new_splat_from_path(first)
 	await drain(viewer)
-	check(not rejected.is_loaded and accepted.is_loaded and outcome == [1, 1] and completed[0] == 0, "failed batch reports truthful outcomes and continues queue")
+	check(is_instance_valid(rejected) and is_instance_valid(accepted) and not rejected.is_loaded and accepted.is_loaded and outcome == [1, 1] and completed[0] == 0, "failed batch reports truthful outcomes and continues queue")
 	viewer.free()
 	await process_frame
 	print("LIFECYCLE COMPLETE: ", failures.size(), " failures")
