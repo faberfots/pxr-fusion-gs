@@ -188,6 +188,7 @@ func contract_checks(scene:Node,viewer:GaussianSplattingViewer)->void:
 	check(await viewer.save_composition(path,true)==OK,"Include asset files creates a portable scene through the existing save command")
 	var document:Dictionary=JSON.parse_string(FileAccess.get_file_as_string(path))
 	var portable:=true
+	check(not document.models[0].source.is_absolute_path() and not document.models[0].dependencies[0].source.is_absolute_path(),"portable glTF and its dependencies contain relative paths only")
 	for entry in document.models:
 		portable=portable and entry.relative_source.begins_with("portable-mixed.pxrscene.assets-")
 		entry.source="Z:/unavailable-original.gltf"
@@ -230,6 +231,14 @@ func contract_checks(scene:Node,viewer:GaussianSplattingViewer)->void:
 	check(await viewer.open_composition("user://mixed-bad.pxrscene")!=OK and viewer.get_asset_by_id(old_id)==floor_mesh and floor_mesh.transform_locked and viewer.total_splats_to_load==3,"failed mixed replacement restores the exact native root and resident GS atlas")
 	check(await viewer.add_composition("user://mixed-bad.pxrscene")!=OK and viewer.managed_assets.size()==2 and viewer.get_asset_by_id(old_id)==floor_mesh and viewer.total_splats_to_load==3,"failed mixed append removes only new assets and retains the original composition")
 	var population:int=viewer.total_splats_to_load
+	viewer.select_model_id(old_id)
+	viewer.begin_model_placement(floor_path,Vector2.INF,GaussianSplat.ImportKind.OBJECT,true)
+	var cancel_deadline:=Time.get_ticks_msec()+10000
+	while viewer.placement_active and not viewer._placement.ready and Time.get_ticks_msec()<cancel_deadline:await process_frame
+	check(viewer.placement_active and viewer._placement.ready,"GLB replacement reaches placement preview before commit")
+	viewer.cancel_model_placement()
+	await settle()
+	check(viewer.get_selected_asset()==floor_mesh and floor_mesh.transform_locked and floor_mesh.visible and viewer.total_splats_to_load==population,"cancelled GLB replacement restores the exact locked mesh and all Gaussian data")
 	viewer.begin_model_placement(floor_path,Vector2.INF,GaussianSplat.ImportKind.ENVIRONMENT,true)
 	var deadline:=Time.get_ticks_msec()+10000
 	while viewer.placement_active and Time.get_ticks_msec()<deadline:await process_frame
@@ -239,6 +248,9 @@ func contract_checks(scene:Node,viewer:GaussianSplattingViewer)->void:
 	write("user://bad-native.gltf",{"asset":3})
 	check(await viewer.load_mesh_from_path("user://bad-native.gltf",true)==null and viewer.get_asset_by_id(old_id)==floor_mesh,"malformed glTF rejects a replacement without touching the current scene")
 	var dependency:Dictionary=JSON.parse_string(FileAccess.get_file_as_string(floor_path));dependency.buffers[0].uri="missing.bin";write("user://missing-dependency.gltf",dependency)
+	dependency.buffers[0].uri="%2e%2e/floor.bin"
+	write("user://escaped-dependency.gltf",dependency)
+	check(GSSceneImportJob.source_files("user://escaped-dependency.gltf").get("code")==ERR_UNAUTHORIZED,"encoded parent paths are rejected before native glTF parsing")
 	check(viewer.begin_model_placement("user://missing-dependency.gltf",Vector2.INF,GaussianSplat.ImportKind.OBJECT,true)!=OK and viewer.managed_assets.size()==1,"missing mesh dependencies fail before starting or clearing a scene")
 	root.get_texture().get_image().save_png("user://mixed-native-controls.png")
 	viewer.begin_model_placement(floor_path)

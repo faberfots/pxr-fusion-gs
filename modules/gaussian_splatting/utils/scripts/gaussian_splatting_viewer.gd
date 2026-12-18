@@ -219,6 +219,7 @@ func _profile_first_frame(id:int,epoch:int)->void:
 
 signal placement_changed(active:bool)
 var _placement:GSPlacementSession
+var _replacement:GSComposition.SceneBackup
 var _placement_pick_id:=-1
 var _placement_left_press:=Vector2.INF
 var placement_active:bool:
@@ -236,11 +237,9 @@ func begin_model_placement(path:String,screen_position:Vector2=Vector2.INF,kind:
 	if GSSceneImportJob.supports(path):return _begin_mesh_placement(path,screen_position,kind,replace_scene)
 	var session:=GSPlacementSession.new(self)
 	session.previous_initial_framing=_initial_framing;session.was_rendering=is_rendering()
-	_initial_framing=false
 	var model:=_load_new_splat_from_path(path,LoadMode.REPLACE if replace_scene else LoadMode.APPEND)
 	if not model:_initial_framing=session.previous_initial_framing;return FAILED
-	# REPLACE resets framing; placement still owns when the new view is applied.
-	if replace_scene:session.previous_initial_framing=true;session.was_rendering=false;_initial_framing=false
+	_initial_framing=false
 	model.import_kind=kind as GaussianSplat.ImportKind
 	if config.loading_progressive_preview and kind==GaussianSplat.ImportKind.ENVIRONMENT:model.show()
 	else:model.hide()
@@ -263,6 +262,7 @@ func finish_environment_import()->void:
 	if not placement_active or not _placement.ready:return
 	var model:=_placement.model
 	model.global_transform=_placement.initial_node
+	_commit_replacement()
 	if model is GSSceneMesh:model.preview(false);_initialize_mesh_lighting()
 	model.show();_placement=null;_placement_left_press=Vector2.INF;_placement_pick_id=-1
 	rasterizer.cancel_pick();select_model_id(model.model_id)
@@ -313,8 +313,9 @@ func confirm_model_placement(use_original:bool=false)->bool:
 	if not placement_active or not _placement.ready or not is_instance_valid(_placement.model):return false
 	if not use_original and not _placement.target.is_finite():return false
 	var model:=_placement.model
-	var frame_original:=use_original and _placement.previous_initial_framing
+	var frame_original:=use_original and (_placement.previous_initial_framing or _replacement!=null)
 	if use_original:model.global_transform=_placement.initial_node
+	_commit_replacement()
 	if model is GSSceneMesh:model.preview(false);_initialize_mesh_lighting()
 	model.show();_placement=null;_placement_left_press=Vector2.INF
 	rasterizer.cancel_pick();select_model_id(model.model_id)
@@ -331,6 +332,11 @@ func cancel_model_placement()->void:
 	var session:=_placement;_placement=null;_placement_left_press=Vector2.INF
 	_initial_framing=session.previous_initial_framing
 	if rasterizer:rasterizer.cancel_pick()
+	if _replacement:
+		if _clearing:_discard_replacement()
+		else:_rollback_replacement()
+		placement_changed.emit(false)
+		return
 	var was_clearing:=_clearing;_clearing=true
 	if is_instance_valid(session.model):
 		if session.model is GSSceneMesh:
@@ -348,7 +354,7 @@ func _physics_process(_delta:float)->void:
 		var request:=_pending_asset_edit;_pending_asset_edit={}
 		if apply_asset_edits(request.poses,request.node_space):_completed_asset_edit=request
 	if _model_navigation:_model_navigation.step(_delta)
-	if placement_active and not _closing:_placement.physics_update()
+	if placement_active and not _closing and not _composition_protecting:_placement.physics_update()
 	for id in _asset_picks.keys():
 		var pick:Dictionary=_asset_picks[id]
 		if pick.mesh_done:continue
@@ -511,7 +517,7 @@ func _queue_config_application() -> void:
 
 func _apply_config() -> void:
 	if not _ready_complete: return
-	if placement_active and not _only_color_changed():
+	if _replacement or (placement_active and not _only_color_changed()):
 		_queued_configuration=config.duplicate(true)
 		return
 	if composition_busy:
@@ -617,6 +623,8 @@ func _discover_owned_splats(parent: Node) -> void:
 		_discover_owned_splats(child)
 
 func register_splat(node: GaussianSplat) -> void:
+	if not is_instance_valid(node) or node.is_queued_for_deletion():return
+	if _replacement and (not _replacement.parked or node!=_replacement.pending):return
 	if _atlas_migration:
 		if is_instance_valid(node): _deferred_registration.append(weakref(node))
 		return
@@ -661,9 +669,57 @@ func register_splat(node: GaussianSplat) -> void:
 		_start_next_job()
 
 func load_new_splat_from_path(path: String, mode: LoadMode = LoadMode.SMART, transform: Transform3D = Transform3D.IDENTITY) -> GaussianSplat:
-	if composition_busy:
-		_report_error("A scene save/open operation is in progress.",ERR_BUSY);return null
+	if composition_busy or placement_active or _replacement:
+		_report_error("Finish the current scene operation first.",ERR_BUSY);return null
 	return _load_new_splat_from_path(path,mode,transform)
+
+func _stage_replacement(backup:GSComposition.SceneBackup)->void:
+	_composition_protecting=true
+	composition_progress.emit("Protecting the current scene before import…")
+	var result:=await backup.disk.checkpoint(rasterizer,backup.records,get_tree())
+	if not is_instance_valid(self) or _closing or backup!=_replacement:return
+	_composition_protecting=false
+	if result==OK and is_instance_valid(backup.pending):
+		backup.park(self)
+		_initial_framing=not placement_active
+		register_splat(backup.pending)
+		if _replacement!=backup or _records.has(backup.pending.get_instance_id()):return
+	else:_report_error("Could not protect this scene. The existing models were preserved.",result)
+	if placement_active:cancel_model_placement()
+	else:_rollback_replacement()
+
+func _commit_replacement()->void:
+	if not _replacement:return
+	if placement_active:
+		var history:=get_node_or_null("/root/HistoryManager")
+		if history:history.add_file(_placement.model.file_path)
+	_replacement.commit(self)
+	_replacement=null
+	current_scene_mode=SceneMode.UNKNOWN
+	_shadow_signature=0
+	_hybrid_signature=0
+	_force_redraw=true
+	if event_bus:event_bus.emit_event(GSEventBus.EVENT_SCENE_CLEARED,{})
+
+func _discard_replacement()->void:
+	if not _replacement:return
+	var backup:=_replacement
+	_replacement=null
+	_composition_protecting=false
+	if backup.parked:backup.commit(self)
+	else:
+		if backup.disk:backup.disk.dispose()
+		if is_instance_valid(backup.pending):backup.pending.queue_free()
+
+func _rollback_replacement()->void:
+	var backup:=_replacement
+	if not backup.parked:_discard_replacement()
+	else:
+		var recovery:=await backup.rollback(self)
+		if not is_instance_valid(self) or _closing or _replacement!=backup:return
+		_replacement=null
+		if recovery.has("error"):_report_error(recovery.error,recovery.code,true)
+	_apply_queued_configuration.call_deferred()
 
 func _load_new_splat_from_path(path: String, mode: LoadMode = LoadMode.SMART, transform: Transform3D = Transform3D.IDENTITY) -> GaussianSplat:
 	if _atlas_migration:
@@ -679,14 +735,15 @@ func _load_new_splat_from_path(path: String, mode: LoadMode = LoadMode.SMART, tr
 	if int(metadata.vertex_count) > rasterizer.atlas_capacity_splats:
 		_report_error("Atlas capacity exceeded: this model has %s splats; the current atlas holds %s. Choose a larger atlas budget or unload another model." % [metadata.vertex_count, rasterizer.atlas_capacity_splats], ERR_OUT_OF_MEMORY)
 		return null
-	# SMART safely appends. Replacing edited content requires an explicit REPLACE command.
-	if mode == LoadMode.REPLACE:
-		_clear_scene_and_reset_atlas()
 	var count := int(metadata.vertex_count)
+	var replacing:=mode==LoadMode.REPLACE
+	if replacing and (is_loading() or _applying_config or _replacement):
+		_report_error("Finish the current operation before replacing the scene.",ERR_BUSY)
+		return null
 	var reserved := 0
 	for record in _records.values():
 		if record.status != "failed": reserved += int(record.count)
-	if reserved + count > rasterizer.atlas_capacity_splats or _records.size() >= config.memory_max_instances:
+	if not replacing and (reserved + count > rasterizer.atlas_capacity_splats or _records.size() >= config.memory_max_instances):
 		_report_error("Cannot append within the GPU budget. Clear the scene or explicitly choose Replace.", ERR_OUT_OF_MEMORY)
 		return null
 	var node := GaussianSplat.new()
@@ -694,9 +751,23 @@ func _load_new_splat_from_path(path: String, mode: LoadMode = LoadMode.SMART, tr
 	node.file_path = path
 	node.transform = transform
 	node.assign_viewer(self)
+	if replacing:
+		stop_model_navigation()
+		var needs_disk:=_free_instance_ids.is_empty() or not rasterizer.allocator.check_memory_guard(count*GSConstants.SPLAT_STRUCT_BYTES)
+		_replacement=GSComposition.SceneBackup.new(self,GSComposition.CompositionCheckpoint.new() if needs_disk else null)
+		_replacement.pending=node
+		if needs_disk:
+			add_child(node)
+			_stage_replacement(_replacement)
+			return node
+		_replacement.park(self)
+		_initial_framing=true
 	add_child(node)
 	register_splat(node)
-	return node if _records.has(node.get_instance_id()) else null
+	if _records.has(node.get_instance_id()):return node
+	node.queue_free()
+	if replacing and _replacement:_rollback_replacement()
+	return null
 
 func load_file(path: String) -> Error:
 	return OK if load_new_splat_from_path(path, LoadMode.REPLACE) else FAILED
@@ -860,10 +931,11 @@ func _pump_job() -> void:
 		record.visible = node.is_visible_in_tree()
 		rasterizer.update_instance_transform(record.instance_id, record.transform, record.visible)
 		_batch_successes += 1
+		if _replacement and not placement_active:_commit_replacement()
 		node.loaded.emit()
 		loading_completed.emit(record.path, record.count)
 		var history := get_node_or_null("/root/HistoryManager")
-		if history:
+		if history and not _replacement:
 			history.add_file(record.path)
 		model_registry_changed.emit()
 	_start_next_job()
@@ -880,6 +952,11 @@ func _fail_record(id: int, message: String, code: int) -> void:
 func _finish_batch() -> void:
 	current_state = ViewerState.READY
 	batch_finished.emit(_batch_successes, _batch_failures)
+	if _replacement and _batch_failures>0:
+		if loading_bar:loading_bar.set_visibility(false)
+		if placement_active:cancel_model_placement()
+		else:_rollback_replacement()
+		return
 	if _batch_failures == 0:
 		all_splats_loading_completed.emit(total_splats_to_load)
 	if loading_bar:
@@ -940,10 +1017,12 @@ func unregister_splat(node: GaussianSplat) -> void:
 		call_deferred("_start_next_job")
 
 func _clear_scene_and_reset_atlas() -> void:
+	if _composition_restoring:return
 	cancel_asset_edits()
 	stop_model_navigation()
 	if placement_active:
 		_clearing=true;cancel_model_placement();_clearing=false
+	_discard_replacement()
 	if composition_busy:
 		_report_error("A scene save/open operation is in progress.",ERR_BUSY);return
 	if _atlas_migration:
@@ -998,7 +1077,8 @@ func _process(delta: float) -> void:
 	if not _ready_complete or _atlas_migration or _composition_restoring or not rasterizer or not rasterizer.gpu_init_complete:
 		return
 	_pump_job()
-	if placement_active:_placement.update()
+	if _composition_restoring:return
+	if placement_active and not _composition_protecting:_placement.update()
 	_prepare_transparency()
 	_prepare_shadows()
 	var changed := rasterizer.update_camera_matrices()
@@ -1063,7 +1143,7 @@ func is_rendering() -> bool:
 	return current_state == ViewerState.RENDERING
 
 func is_loading() -> bool:
-	return current_state == ViewerState.LOADING or _mesh_job!=null
+	return current_state == ViewerState.LOADING or _mesh_job!=null or _composition_protecting or _composition_restoring
 
 func _on_viewport_resized() -> void:
 	if placement_active:_placement.invalidate_pick()
@@ -1366,6 +1446,8 @@ func _exit_tree() -> void:
 		job.completed.emit({"error":"Mesh import cancelled.","code":ERR_SKIP})
 	_asset_picks.clear()
 	_placement=null
+	if _replacement and _replacement.disk:_replacement.disk.dispose()
+	_replacement=null
 	if _composition:_composition.cancel()
 	_apply_shadow_receivers({})
 	for node in _hybrid_nodes:
@@ -1755,11 +1837,13 @@ func _finish_mesh_import(path:String,session:GSPlacementSession,replace_scene:bo
 	_mesh_models.erase(placeholder.get_instance_id());placeholder.queue_free()
 	session.model=node
 	if replace_scene:
-		_placement=null;_clear_scene_and_reset_atlas();_placement=session
-		session.previous_initial_framing=true;session.was_rendering=false;_initial_framing=false
+		_replacement=GSComposition.SceneBackup.new(self)
+		_replacement.initial=session.previous_initial_framing
+		_replacement.pending=node
+		_replacement.park(self)
 	adopt_mesh(node)
 	var history:=get_node_or_null("/root/HistoryManager")
-	if history:history.add_file(path)
+	if history and not _replacement:history.add_file(path)
 
 func _queue_asset_pick(point:Vector2,id:int)->void:
 	_asset_picks.clear()

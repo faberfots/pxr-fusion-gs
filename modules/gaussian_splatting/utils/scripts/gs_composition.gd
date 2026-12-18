@@ -4,6 +4,8 @@ extends RefCounted
 const FORMAT := "PXRFusion GS scene"
 const VERSION := 2
 const HASH_CHUNK := 4 * 1024 * 1024
+const MAX_DOCUMENT_BYTES:=16*1024*1024
+const MAX_MODELS:=16384
 var cancelled := false
 var checkpoint:GSAtlasMigration
 var _hash_job:GSFileHashJob
@@ -49,6 +51,132 @@ class CompositionCheckpoint extends GSAtlasMigration:
 		# The inherited checkpoint still yields to the UI between chunks.
 		if cancelled:return PackedByteArray()
 		return rasterizer._sync(func():return rasterizer.context.device.buffer_get_data(rasterizer.descriptors.splats.rid,offset,size))
+
+## One ownership transfer for scene documents, single-file imports and placement.
+## Keep resident blocks when there is room. A verified checkpoint allows a
+## full-size replacement even when two scenes cannot fit at once.
+class SceneBackup:
+	var records:Dictionary
+	var meshes:Dictionary
+	var visibility:Dictionary={}
+	var free_ids:Array[int]
+	var selection:Array
+	var undo:Array[Dictionary]
+	var redo:Array[Dictionary]
+	var initial:bool
+	var mode:int
+	var rendering:bool
+	var disk:GSAtlasMigration
+	var parked:=false
+	var pending:Node3D
+
+	func _init(viewer:Node,checkpoint_file:GSAtlasMigration=null)->void:
+		records=viewer._records
+		meshes=viewer._mesh_models
+		free_ids=viewer._free_instance_ids.duplicate()
+		selection=viewer.selected_model_ids.duplicate()
+		undo=viewer._transform_undo.duplicate()
+		redo=viewer._transform_redo.duplicate()
+		initial=viewer._initial_framing
+		mode=viewer.current_scene_mode
+		rendering=viewer.is_rendering()
+		disk=checkpoint_file
+
+	func park(viewer:Node)->void:
+		parked=true
+		viewer.cancel_asset_edits()
+		viewer._generation+=1
+		viewer._asset_picks.clear()
+		viewer._selection_pick_request=-1
+		viewer.rasterizer.cancel_pick()
+		viewer._records={}
+		viewer._mesh_models={}
+		viewer.select_model_id("")
+		viewer._transform_undo.clear()
+		viewer._transform_redo.clear()
+		for ref in meshes.values():
+			var mesh:Node3D=ref.get_ref()
+			if is_instance_valid(mesh):
+				visibility[mesh.get_instance_id()]=mesh.visible
+				mesh.hide()
+		if disk:
+			viewer.rasterizer.clear_gpu_memory()
+			viewer._free_instance_ids.clear()
+			for id in range(viewer.config.memory_max_instances,0,-1):viewer._free_instance_ids.append(id)
+		else:
+			for record in records.values():
+				if record.status=="loaded":
+					viewer.rasterizer.update_instance_transform(record.instance_id,record.transform,false)
+		viewer._initial_framing=false
+		viewer._force_redraw=true
+
+	func commit(viewer:Node)->void:
+		for record in records.values():
+			var node:Node=record.node.get_ref()
+			if not disk:viewer._release_record(record)
+			if is_instance_valid(node):node.queue_free()
+		for ref in meshes.values():
+			var mesh:Node=ref.get_ref()
+			if is_instance_valid(mesh):
+				if viewer._mesh_edit_guard:viewer._mesh_edit_guard.remove_model(mesh)
+				mesh.queue_free()
+		if disk:disk.dispose()
+
+	func rollback(viewer:Node)->Dictionary:
+		viewer._composition_restoring=true
+		viewer._cancel_job()
+		viewer._pending.clear()
+		viewer.rasterizer.cancel_pick()
+		viewer._generation+=1
+		for ref in viewer._mesh_models.values():
+			var mesh:Node=ref.get_ref()
+			if is_instance_valid(mesh):
+				if viewer._mesh_edit_guard:viewer._mesh_edit_guard.remove_model(mesh)
+				mesh.queue_free()
+		for record in viewer._records.values():
+			var node:Node=record.node.get_ref()
+			if not disk:viewer._release_record(record)
+			if is_instance_valid(node):node.queue_free()
+		viewer._records={}
+		viewer._mesh_models={}
+		var restored:Dictionary={}
+		if disk:
+			viewer.rasterizer.clear_gpu_memory()
+			restored=await disk.restore(viewer.rasterizer,records,viewer.get_tree(),false)
+			if not is_instance_valid(viewer) or viewer._closing or disk.cancelled:
+				return GSComposition.failure("Scene operation cancelled.",ERR_SKIP)
+		viewer._records=records
+		viewer._free_instance_ids=free_ids
+		viewer._mesh_models=meshes
+		for ref in meshes.values():
+			var mesh:Node3D=ref.get_ref()
+			if is_instance_valid(mesh):mesh.visible=visibility[mesh.get_instance_id()]
+		if restored.has("error"):
+			var recovery:=ProjectSettings.globalize_path(disk.path)
+			disk.path=""
+			viewer._composition_restoring=false
+			return GSComposition.failure("GPU recovery failed. Resident checkpoint retained at "+recovery,restored.error)
+		for record in records.values():
+			var node:GaussianSplat=record.node.get_ref()
+			if not is_instance_valid(node) or record.status!="loaded":continue
+			if disk:
+				var destination:Dictionary=restored.mapping[node.model_id]
+				record.offset=destination.offset
+				record.instance_id=destination.instance_id
+				node.buffer_offset=destination.offset
+			viewer.rasterizer.update_instance_transform(record.instance_id,node.global_transform,node.is_visible_in_tree())
+		viewer._transform_undo=undo
+		viewer._transform_redo=redo
+		viewer._initial_framing=initial
+		viewer.current_scene_mode=mode
+		viewer.select_model_ids(selection)
+		viewer.current_state=GaussianSplattingViewer.ViewerState.READY
+		if rendering:viewer.start_rendering()
+		viewer._composition_restoring=false
+		viewer._force_redraw=true
+		if disk:disk.dispose()
+		viewer.model_registry_changed.emit()
+		return {}
 
 static func matrix(value:Transform3D)->Array:
 	return [value.basis.x.x,value.basis.x.y,value.basis.x.z,value.basis.y.x,value.basis.y.y,value.basis.y.z,value.basis.z.x,value.basis.z.y,value.basis.z.z,value.origin.x,value.origin.y,value.origin.z]
@@ -137,9 +265,11 @@ func save(viewer:Node,path:String,include_assets:bool=false)->Dictionary:
 	var validated:=validate(document)
 	if validated.has("error"):return validated
 	var temporary:=path+".tmp-"+Crypto.new().generate_random_bytes(8).hex_encode()
+	var serialized:=JSON.stringify(document,"\t",true,true)
+	if serialized.to_utf8_buffer().size()>MAX_DOCUMENT_BYTES:return failure("Scene description exceeds 16 MiB.",ERR_OUT_OF_MEMORY)
 	var file:=FileAccess.open(temporary,FileAccess.WRITE)
 	if not file:return failure("Cannot create scene file: "+path,ERR_CANT_CREATE)
-	file.store_string(JSON.stringify(document,"\t",true,true));file.flush()
+	file.store_string(serialized);file.flush()
 	var result:=file.get_error();file.close()
 	if result==OK:result=DirAccess.rename_absolute(ProjectSettings.globalize_path(temporary),ProjectSettings.globalize_path(path))
 	if result!=OK:
@@ -149,6 +279,8 @@ func save(viewer:Node,path:String,include_assets:bool=false)->Dictionary:
 func copy_assets(viewer:Node,path:String,document:Dictionary)->Dictionary:
 	var base:=ProjectSettings.globalize_path(path).get_base_dir()
 	var bundle:=ProjectSettings.globalize_path(path)+".assets-"+Crypto.new().generate_random_bytes(8).hex_encode()
+	document["portable"]=true
+	var copied:Dictionary={}
 	var tree:SceneTree=viewer.get_tree()
 	for entry in document.models:
 		if cancelled or not is_instance_valid(viewer):return failure("Scene operation cancelled.",ERR_SKIP)
@@ -159,16 +291,18 @@ func copy_assets(viewer:Node,path:String,document:Dictionary)->Dictionary:
 		var files:Array=[{"source":entry.source,"bytes":entry.bytes,"sha256":entry.sha256}]
 		files.append_array(entry.get("dependencies",[]))
 		var common:String=entry.source.get_base_dir()
-		for item in files:
-			while not item.source.begins_with(common+"/"):
-				var parent:=common.get_base_dir()
-				if parent==common or parent.is_empty():return failure("Portable mesh dependencies need a shared local source folder.",ERR_UNAVAILABLE)
-				common=parent
+		var signature:Array=[entry.sha256,entry.source.get_extension().to_lower()]
+		for item in files.slice(1):signature.append([relative_path(common,item.source),item.sha256])
+		var key:=JSON.stringify(signature).sha256_text()
 		var destinations:Array[String]=[]
 		for item in files:
 			if cancelled or not is_instance_valid(viewer):return failure("Scene operation cancelled.",ERR_SKIP)
-			var relative:String=item.source.trim_prefix(common+"/")
-			var destination:=bundle.path_join(str(entry.id).sha256_text()).path_join(relative)
+			if copied.has(key):
+				destinations.assign(copied[key])
+				break
+			var relative:=relative_path(common,item.source)
+			if relative.begins_with("../") or relative.is_absolute_path():return failure("A mesh resource is outside its source folder.")
+			var destination:=bundle.path_join(key).path_join(relative)
 			if DirAccess.make_dir_recursive_absolute(destination.get_base_dir())!=OK:return failure("Cannot create the portable asset folder.",ERR_CANT_CREATE)
 			var source:=FileAccess.open(item.source,FileAccess.READ)
 			if not source:return failure("Original asset is unavailable.",ERR_FILE_CANT_READ)
@@ -187,14 +321,16 @@ func copy_assets(viewer:Node,path:String,document:Dictionary)->Dictionary:
 				await tree.process_frame
 			target.flush();var error:=target.get_error();source.close();target.close()
 			if error!=OK or amount!=int(item.bytes) or hashing.finish().hex_encode()!=item.sha256:return failure("Source changed while copying; the previous saved scene was preserved.",ERR_FILE_CORRUPT)
-			destinations.append(destination)
-		entry.source=destinations[0];entry.relative_source=relative_path(base,destinations[0])
+			destinations.append(relative_path(base,destination))
+		copied[key]=destinations
+		entry.source=destinations[0];entry.relative_source=destinations[0]
 		var dependencies:Array=entry.get("dependencies",[])
-		for i in range(dependencies.size()):dependencies[i].source=destinations[i+1];dependencies[i].relative_source=relative_path(base,destinations[i+1])
+		for i in range(dependencies.size()):dependencies[i].source=destinations[i+1];dependencies[i].relative_source=destinations[i+1]
 	return {}
 static func validate(document:Variant)->Dictionary:
 	if not document is Dictionary or document.get("format")!=FORMAT or (document.get("version")!=1 and document.get("version")!=VERSION):return failure("Unsupported or invalid PXRFusion scene.")
 	if not document.get("models") is Array or not document.get("selection") is Array or not document.get("view") is Dictionary:return failure("Scene models, selection or view are missing.")
+	if not document.get("portable",false) is bool or document.models.size()>MAX_MODELS or document.selection.size()>document.models.size():return failure("Invalid scene limits or package type.")
 	var ids:Dictionary={}
 	for entry in document.models:
 		if not entry is Dictionary:return failure("Invalid scene model entry.")
@@ -204,6 +340,8 @@ static func validate(document:Variant)->Dictionary:
 		if entry.get("asset_type","splat") not in ["splat","mesh"] or (mesh and document.version<2):return failure("Unsupported scene asset type.")
 		if entry.has("locked") and not entry.locked is bool:return failure("Invalid asset lock.")
 		if not entry.get("source") is String or not entry.get("relative_source") is String or not entry.get("name") is String or not numbers(entry.get("transform"),12):return failure("A model source or transform is invalid.")
+		var pose:=transform(entry.transform)
+		if not pose.is_finite() or not is_finite(pose.basis.determinant()) or absf(pose.basis.determinant())<1.0e-18:return failure("A model transform is singular or outside the supported range.")
 		var kind:Variant=entry.get("import_kind",GaussianSplat.ImportKind.AUTO)
 		if not numbers([kind],1) or kind!=floor(kind) or int(kind) not in GaussianSplat.ImportKind.values():return failure("Invalid model import kind.")
 		if entry.name.is_empty():return failure("A model name is missing.")
@@ -214,6 +352,7 @@ static func validate(document:Variant)->Dictionary:
 			if typeof(entry.get(key)) not in [TYPE_INT,TYPE_FLOAT] or entry[key]<(0 if mesh and key=="splats" else 1) or entry[key]!=floor(entry[key]):return failure("A model population or file length is invalid.")
 		if mesh:
 			if entry.splats!=0 or not numbers([entry.get("vertices")],1) or entry.vertices<1 or entry.vertices!=floor(entry.vertices) or not entry.get("dependencies") is Array:return failure("Invalid mesh metadata.")
+			if entry.dependencies.size()>GSSceneImportJob.MAX_DEPENDENCIES:return failure("Too many mesh dependencies.")
 			for dependency in entry.dependencies:
 				if not dependency is Dictionary or not dependency.get("source") is String or not dependency.get("relative_source") is String or not dependency.get("sha256") is String or not RegEx.create_from_string("^[0-9a-fA-F]{64}$").search(dependency.sha256) or not numbers([dependency.get("bytes")],1) or dependency.bytes<1 or dependency.bytes!=floor(dependency.bytes):return failure("Invalid mesh dependency.")
 		for key in ["visible","cast_shadow","receive_shadow"]:
@@ -255,6 +394,7 @@ static func validate(document:Variant)->Dictionary:
 func read(path:String,viewer:Node)->Dictionary:
 	var file:=FileAccess.open(path,FileAccess.READ)
 	if not file:return failure("Cannot open scene: "+path,ERR_FILE_NOT_FOUND)
+	if file.get_length()>MAX_DOCUMENT_BYTES:return failure("Scene description exceeds 16 MiB.",ERR_OUT_OF_MEMORY)
 	var parser:=JSON.new()
 	var content:=file.get_as_text();file.close()
 	if parser.parse(content)!=OK:return failure("Scene JSON is invalid at line %d." % parser.get_error_line())
@@ -268,6 +408,9 @@ func read(path:String,viewer:Node)->Dictionary:
 	for entry in document.models:
 		var relative:String=entry.relative_source if entry.relative_source.is_absolute_path() else ProjectSettings.globalize_path(path).get_base_dir().path_join(entry.relative_source).simplify_path()
 		var source:String=relative if FileAccess.file_exists(relative) else entry.source
+		if document.get("portable",false):
+			source=GSSceneImportJob.local_asset(ProjectSettings.globalize_path(path).get_base_dir(),entry.relative_source)
+			if source.is_empty():return failure("Invalid portable asset location.",ERR_UNAUTHORIZED)
 		var mesh:bool=entry.get("asset_type","splat")=="mesh"
 		if source.get_extension().to_lower() not in (["glb","gltf"] if mesh else ["ply","gsres"]):return failure("Unsupported source for this asset type.")
 		viewer.composition_progress.emit("Verifying original "+source.get_file())
@@ -279,10 +422,16 @@ func read(path:String,viewer:Node)->Dictionary:
 			if metadata.has("error"):return metadata
 			if metadata.vertex_count!=entry.splats:return failure("Original PLY population differs from the saved scene: "+source)
 		else:
-			for dependency in entry.dependencies:
-				var resolved:String=dependency.relative_source if dependency.relative_source.is_absolute_path() else ProjectSettings.globalize_path(path).get_base_dir().path_join(dependency.relative_source).simplify_path()
-				if not FileAccess.file_exists(resolved):resolved=dependency.source
-				var metadata:=await fingerprint(resolved,viewer.get_tree())
+			# Hash the actual dependencies resolved from this mesh. Never read a
+			# separate arbitrary path named by a scene's dependency metadata.
+			var actual:=GSSceneImportJob.source_files(source)
+			if actual.has("error"):return actual
+			if actual.files.size()!=entry.dependencies.size()+1:return failure("Mesh dependency count changed.")
+			for i in entry.dependencies.size():
+				var dependency:Dictionary=entry.dependencies[i]
+				var resolved:String=actual.files[i+1]
+				if not hashes.has(resolved):hashes[resolved]=await fingerprint(resolved,viewer.get_tree())
+				var metadata:Dictionary=hashes[resolved]
 				if metadata.has("error"):return metadata
 				if metadata.sha256!=dependency.sha256 or metadata.bytes!=dependency.bytes:return failure("A mesh dependency differs from the saved scene.")
 		entry["resolved_source"]=source;count+=int(entry.splats)
@@ -414,36 +563,20 @@ func open(viewer:Node,path:String,verified:Dictionary={})->Dictionary:
 	if cancelled:return failure("Scene operation cancelled.",ERR_SKIP)
 	var prepared:=await stage_meshes(viewer,document)
 	if prepared.has("error"):return prepared
-	var old_meshes:Dictionary=viewer._mesh_models
-	var mesh_visibility:Dictionary={}
-	for ref in old_meshes.values():
-		var mesh:GSSceneMesh=ref.get_ref()
-		if is_instance_valid(mesh):mesh_visibility[mesh.get_instance_id()]=mesh.visible
-	var records:Dictionary=viewer._records
-	var free_ids:Array[int]=viewer._free_instance_ids.duplicate()
-	var selection:Array=viewer.selected_model_ids.duplicate()
-	var undo:Array[Dictionary]=viewer._transform_undo.duplicate();var redo:Array[Dictionary]=viewer._transform_redo.duplicate()
-	var initial:bool=viewer._initial_framing;var scene_mode:int=viewer.current_scene_mode
-	var was_rendering:bool=viewer.is_rendering()
+	checkpoint=CompositionCheckpoint.new()
+	var backup:=SceneBackup.new(viewer,checkpoint)
 	viewer._composition_protecting=true
 	viewer.stop_rendering();viewer.rasterizer.rendering_enabled=false;viewer.rasterizer.cancel_pick();viewer.rasterizer.update_camera_matrices()
 	var checkpoint_started:=Time.get_ticks_usec()
-	checkpoint=CompositionCheckpoint.new()
 	viewer.composition_progress.emit("Protecting current composition…")
-	var result:=await checkpoint.checkpoint(viewer.rasterizer,records,viewer.get_tree())
+	var result:=await checkpoint.checkpoint(viewer.rasterizer,backup.records,viewer.get_tree())
 	if is_instance_valid(viewer):viewer._composition_protecting=false
 	profile["checkpoint_us"]=Time.get_ticks_usec()-checkpoint_started
 	profile["checkpoint"]=checkpoint.profile.duplicate()
 	if result!=OK or cancelled:
-		if is_instance_valid(viewer) and not viewer._closing and was_rendering:viewer.start_rendering()
+		if is_instance_valid(viewer) and not viewer._closing and backup.rendering:viewer.start_rendering()
 		checkpoint.dispose();return failure("Cannot protect current composition; it was preserved.",result if result!=OK else ERR_SKIP)
-	viewer._records={};viewer._mesh_models={};viewer.select_model_id("");viewer._transform_undo.clear();viewer._transform_redo.clear()
-	for ref in old_meshes.values():
-		var mesh:Node3D=ref.get_ref()
-		if is_instance_valid(mesh):mesh.hide()
-	viewer.rasterizer.clear_gpu_memory();viewer._free_instance_ids.clear()
-	for id in range(viewer.config.memory_max_instances,0,-1):viewer._free_instance_ids.append(id)
-	viewer._initial_framing=false
+	backup.park(viewer)
 	for entry in document.models:
 		if not instantiate(viewer,entry,entry.id):result=ERR_CANT_CREATE;break
 	while not cancelled and is_instance_valid(viewer) and viewer.is_loading():await viewer.get_tree().process_frame
@@ -459,44 +592,10 @@ func open(viewer:Node,path:String,verified:Dictionary={})->Dictionary:
 		result=viewer.rasterizer.resize(viewer.get_viewport().size)
 		if result!=OK:viewer.rasterizer.render_scale[0]=previous_scale
 	if result!=OK:
-		viewer._cancel_job();viewer._pending.clear()
-		var failed:Dictionary=viewer._records;viewer._records={}
-		var failed_meshes:Dictionary=viewer._mesh_models;viewer._mesh_models={}
-		for ref in failed_meshes.values():
-			var mesh:Node=ref.get_ref()
-			if is_instance_valid(mesh):mesh.queue_free()
-		for record in failed.values():
-			var node:Node=record.node.get_ref()
-			if is_instance_valid(node):node.queue_free()
-		viewer._composition_restoring=true
-		viewer.rasterizer.clear_gpu_memory()
-		var restored:=await checkpoint.restore(viewer.rasterizer,records,viewer.get_tree(),false)
-		if cancelled or not is_instance_valid(viewer):checkpoint.dispose();return failure("Scene operation cancelled.",ERR_SKIP)
-		viewer._records=records;viewer._free_instance_ids=free_ids;viewer._mesh_models=old_meshes
-		for ref in old_meshes.values():
-			var mesh:Node3D=ref.get_ref()
-			if is_instance_valid(mesh):mesh.visible=mesh_visibility[mesh.get_instance_id()]
-		if restored.has("error"):
-			var recovery:=ProjectSettings.globalize_path(checkpoint.path);checkpoint.path=""
-			viewer._composition_restoring=false
-			return failure("GPU recovery failed. Resident checkpoint retained at "+recovery,restored.error)
-		for record in records.values():
-			var node:GaussianSplat=record.node.get_ref()
-			if not is_instance_valid(node) or not restored.mapping.has(node.model_id):continue
-			var destination:Dictionary=restored.mapping[node.model_id]
-			record.offset=destination.offset;record.instance_id=destination.instance_id;node.buffer_offset=destination.offset
-			viewer.rasterizer.update_instance_transform(record.instance_id,node.global_transform,record.visible)
-		viewer._transform_undo=undo;viewer._transform_redo=redo;viewer._initial_framing=initial;viewer.current_scene_mode=scene_mode
-		viewer.select_model_ids(selection);viewer.current_state=GaussianSplattingViewer.ViewerState.READY
-		if was_rendering:viewer.start_rendering()
-		viewer._composition_restoring=false;checkpoint.dispose();viewer.model_registry_changed.emit()
-		return failure("Scene could not load completely; the previous composition was restored.",result)
-	for record in records.values():
-		var node:Node=record.node.get_ref()
-		if is_instance_valid(node):node.queue_free()
-	for ref in old_meshes.values():
-		var mesh:Node=ref.get_ref()
-		if is_instance_valid(mesh):mesh.queue_free()
+		var recovery:=await backup.rollback(viewer)
+		if recovery.has("error"):return recovery
+		return failure("Scene could not load completely. The previous composition was restored.",result)
+	backup.commit(viewer)
 	# Restore saved names after old nodes relinquish their names in this parent.
 	await viewer.get_tree().process_frame
 	if cancelled or not is_instance_valid(viewer):checkpoint.dispose();return failure("Scene operation cancelled.",ERR_SKIP)
@@ -508,7 +607,7 @@ func open(viewer:Node,path:String,verified:Dictionary={})->Dictionary:
 	apply_view(viewer,document.view)
 	viewer.select_model_ids(document.selection);viewer.current_state=GaussianSplattingViewer.ViewerState.READY
 	viewer.start_rendering();viewer._shadow_signature=0;viewer._hybrid_signature=0
-	checkpoint.dispose();viewer.model_registry_changed.emit()
+	viewer.model_registry_changed.emit()
 	var history:=viewer.get_node_or_null("/root/HistoryManager")
 	if history:history.add_file(path)
 	return {}

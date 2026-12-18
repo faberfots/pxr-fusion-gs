@@ -43,6 +43,13 @@ func run()->void:
 	var path:="user://composition-test.pxrscene"
 	check(await viewer.save_composition(path)==OK,"scene saves complete models without flattening or rewriting PLY data")
 	var saved:=document(path)
+	var portable_path:="user://portable-duplicates.pxrscene"
+	check(await viewer.save_composition(portable_path,true)==OK,"save a portable composition with repeated geometry")
+	var portable:=document(portable_path)
+	check(portable.models[0].source==portable.models[2].source and not portable.models[0].source.is_absolute_path() and portable.models[0].id!=portable.models[2].id,"portable duplicates share relative storage and retain independent identities")
+	portable.models[0].relative_source="../composition-a.ply"
+	write("user://escaped.pxrscene",portable)
+	check(await viewer.open_composition("user://escaped.pxrscene")==ERR_UNAUTHORIZED and a.is_loaded,"portable scene cannot escape its folder or fall back to another source")
 	check(saved.models.size()==3 and saved.models[0].sha256.length()==64,"saved document contains all identities and source fingerprints")
 	# Overwriting must atomically replace the document, not delete the old one first.
 	check(await viewer.save_composition(path)==OK,"saving over an existing composition succeeds")
@@ -67,6 +74,9 @@ func run()->void:
 	var bad:=saved.duplicate(true);bad.models[0].transform=[1,2]
 	write("user://invalid-transform.pxrscene",bad)
 	check(await viewer.open_composition("user://invalid-transform.pxrscene")!=OK and viewer.get_selected_model()==original,"malformed scene is rejected before changing live nodes")
+	bad=saved.duplicate(true)
+	bad.models[0].transform=[0,0,0,0,1,0,0,0,1,0,0,0]
+	check(GSComposition.validate(bad).has("error") and not GSComposition.validate(saved).has("error"),"singular transforms are refused while mirrored models remain valid")
 	bad=saved.duplicate(true);bad.models[0].source="C:/missing-source.ply";bad.models[0].relative_source="missing-source.ply"
 	write("user://missing-source.pxrscene",bad)
 	check(await viewer.open_composition("user://missing-source.pxrscene")!=OK and original.global_transform.is_equal_approx(original_pose),"missing original leaves the current composition intact")
