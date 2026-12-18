@@ -10,6 +10,8 @@ mod credential_vault;
 mod sam3;
 mod text_tools;
 mod local_model_host;
+#[cfg(windows)]
+mod source_digest;
 
 /// GDExtension entry point
 struct SpatialMlExtension;

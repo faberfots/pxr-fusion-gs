@@ -72,7 +72,10 @@ func set_time_spans(spans:Array)->bool:
 	_set=device.uniform_set_create(uniforms,_shader,0)
 	return _set.is_valid()
 func convert(values:PackedFloat32Array,count:int,instance:int,created:float,hash_mode:int=0,global_offset:int=0)->Dictionary:
-	if not device or count<1 or count>capacity or values.size()!=count*properties:return {"error":"Invalid GPU conversion block"}
+	return convert_bytes(values.to_byte_array(),count,instance,created,hash_mode,global_offset)
+
+func convert_bytes(raw:PackedByteArray,count:int,instance:int,created:float,hash_mode:int=0,global_offset:int=0)->Dictionary:
+	if not device or count<1 or count>capacity or raw.size()!=count*properties*4:return {"error":"Invalid GPU conversion block"}
 	var p:=PackedFloat32Array();p.resize(72)
 	if not mode_binary:
 		var names:=["x","y","z","sx","sy","sz","rw","rx","ry","rz","opacity"]
@@ -82,10 +85,11 @@ func convert(values:PackedFloat32Array,count:int,instance:int,created:float,hash
 		for i in range(mapping.rest.size()):p[26+i]=mapping.rest[i]
 	p[19]=properties;p[20]=count;p[21]=instance;p[22]=created;p[71]=1 if mode_binary else 0
 	if mode_binary and _time_count>0:p[17]=1;p[18]=_time_count
-	var raw:=values.to_byte_array();var params:=p.to_byte_array()
+	var params:=p.to_byte_array()
 	if mode_binary and _time_count>0:params.encode_u32(0,global_offset)
 	if device.buffer_update(_input,0,raw.size(),raw)!=OK:return {"error":"GPU input transfer failed"}
-	device.buffer_update(_parameters,0,params.size(),params);device.buffer_update(_status,0,4,PackedInt32Array([0]).to_byte_array())
+	if device.buffer_update(_parameters,0,params.size(),params)!=OK or device.buffer_update(_status,0,4,PackedInt32Array([0]).to_byte_array())!=OK:
+		return {"error":"GPU conversion parameters unavailable"}
 	var list:=device.compute_list_begin();device.compute_list_bind_compute_pipeline(list,_pipeline);device.compute_list_bind_uniform_set(list,_set,0)
 	var groups:=int(ceil(count/256.0));device.compute_list_dispatch(list,groups,1,1)
 	if hash_mode!=0:

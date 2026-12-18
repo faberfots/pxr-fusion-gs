@@ -1,6 +1,6 @@
 [package]
 name = "spatial_ml"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2021"
 authors = ["SpatialOS Team"]
 description = "Cortex local segmentation and Windows credential storage for SpatialOS"

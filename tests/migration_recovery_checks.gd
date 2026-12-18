@@ -56,6 +56,24 @@ func run()->void:
 	for i in range(b.splat_count):
 		original.encode_float(i*240+44,after.decode_float(i*240+44))
 	check(after==original,"compacted instance IDs do not change remaining Gaussian geometry or radiance")
+	# Use the actual GPU buffers with a small allocation ledger to create holes.
+	viewer._clear_scene_and_reset_atlas()
+	viewer.rasterizer.allocator=SplatBlockAllocator.new(24*GSConstants.SPLAT_STRUCT_BYTES)
+	var left:=viewer.load_new_splat_from_path(Checks.fixture("user://compact-left.ply",6))
+	var middle:=viewer.load_new_splat_from_path(Checks.fixture("user://compact-gap.ply",4))
+	var right:=viewer.load_new_splat_from_path(Checks.fixture("user://compact-right.ply",6))
+	while viewer.is_loading():await process_frame
+	middle.free()
+	right.position=Vector3(1,2,3)
+	var before_compaction:=bytes_for(viewer,right)
+	var spans:=viewer.rasterizer.allocator.get_stats()
+	check(spans.free_splats==12 and spans.largest_free_span_splats==8,"fragmented free capacity differs from usable span")
+	var extra:=viewer.load_new_splat_from_path(Checks.fixture("user://compact-incoming.ply",10))
+	if not await settle(viewer):return
+	check(extra.is_loaded and viewer.total_splats_to_load==22 and viewer.get_load_profiles().back().has("repack_us"),"a fragmented append repacks once and loads the complete asset")
+	var repacked:=bytes_for(viewer,right)
+	for i in range(6):before_compaction.encode_float(i*240+44,repacked.decode_float(i*240+44))
+	check(left.is_loaded and right.position==Vector3(1,2,3) and before_compaction==repacked,"automatic repack preserves resident coordinates and color")
 	viewer.free()
 	print("MIGRATION RECOVERY COMPLETE: ",failures.size()," failures")
 	quit(0 if failures.is_empty() else 1)

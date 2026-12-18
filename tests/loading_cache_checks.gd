@@ -18,9 +18,16 @@ func run()->void:
 	viewer.config.loading_cache_directory="user://cache-check-"+str(Time.get_ticks_usec())
 	root.add_child(scene);scene.get_node("DemoUIController").set_process(false)
 	var path:=Checks.fixture("user://cached-source.ply",37)
+	# Original identity includes CRLF and any bytes beyond the vertex element.
+	var original:=FileAccess.get_file_as_string(path).replace("\n","\r\n")
+	var stream:=FileAccess.open(path,FileAccess.WRITE)
+	stream.store_string(original)
+	stream.store_buffer(PackedByteArray([10,42,33,32,13]))
+	stream.close()
 	var model:=await load_model(viewer,path)
 	var first:Dictionary=viewer.get_load_profiles().back()
 	check(model.is_loaded and first.cache_written,"cold import publishes a complete prepared cache")
+	check(first.get("streamed_source_bytes",0)==FileAccess.get_file_as_bytes(path).size() and viewer._records[model.get_instance_id()].source_fingerprint.sha256==FileAccess.get_sha256(path),"cold verification covers the exact header, vertex and trailing bytes in one stream")
 	var bounds:=viewer.get_model_world_bounds(model)
 	viewer.config.loading_progressive_preview=true
 	model=await load_model(viewer,path)

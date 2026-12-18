@@ -36,7 +36,9 @@ var cache_directory:=GSPreparedCache.DEFAULT_ROOT
 var cache_budget_mb:=8192
 var _cache:GSPreparedCache
 var _hash_thread:Thread
-var _hash_started:=false
+var _stream:GSFileHashJob.Stream
+var _source:FileAccess
+var _source_size:=0
 var _hash_error:=""
 
 
@@ -104,10 +106,26 @@ func _finish(message:String="")->void:
 	if _gpu:_gpu.cleanup();_gpu=null
 	if _hash_thread:
 		_hash_thread.wait_to_finish();_hash_thread=null
-	if message.is_empty() and not is_cancelled():
-		if _hash_started:message=_hash_error
-		else:
-			var hashing:=Time.get_ticks_usec();message=_fingerprint_source();measure("source_hash_us",Time.get_ticks_usec()-hashing)
+	if _stream:
+		# Include non-vertex elements and trailing bytes in the original file identity.
+		while message.is_empty() and not is_cancelled() and _source.get_position()<_source_size:
+			var tail:=_source.get_buffer(mini(4194304,_source_size-_source.get_position()))
+			if tail.is_empty():
+				message="Truncated source during verification"
+				break
+			_stream.append(tail)
+		var digest:=_stream.finish()
+		measure("source_hash_us",maxi(1,_stream.elapsed_us))
+		measure("streamed_source_bytes",_stream.bytes)
+		if message.is_empty() and not is_cancelled():
+			if digest.size()!=32 or _stream.bytes!=_source_size or _source.get_length()!=_source_size:
+				message="Source changed during import"
+			else:
+				_mutex.lock()
+				_source_fingerprint={"bytes":_source_size,"sha256":digest.hex_encode()}
+				_mutex.unlock()
+		_source.close()
+		_stream=null
 	if message.is_empty() and not is_cancelled() and FileAccess.get_modified_time(path)!=_source_modified:message="Original source changed during import"
 	if _cache:
 		if message.is_empty() and not is_cancelled() and not _source_fingerprint.is_empty():
@@ -137,8 +155,6 @@ func _fingerprint_source()->String:
 
 func _produce()->void:
 	_source_modified=FileAccess.get_modified_time(path)
-	_hash_started=true;_hash_thread=Thread.new()
-	if _hash_thread.start(_hash_background)!=OK:_hash_thread=null;_hash_started=false
 	if cache_enabled and path.get_extension().to_lower()!="gsres":
 		_cache=GSPreparedCache.new();_cache.directory=cache_directory;_cache.budget_bytes=cache_budget_mb*1048576
 		var source:=FileAccess.open(path,FileAccess.READ)
@@ -146,7 +162,17 @@ func _produce()->void:
 		if source:source.close()
 		var cached:=_cache.candidate(path,expected_count,size)
 		if not cached.is_empty():
+			_hash_thread=Thread.new()
+			if _hash_thread.start(_hash_background)!=OK:
+				_hash_thread=null
+				_hash_background()
 			if _produce_cached(cached):_finish();return
+			if _hash_thread:
+				_hash_thread.wait_to_finish()
+				_hash_thread=null
+			_mutex.lock()
+			_source_fingerprint={}
+			_mutex.unlock()
 			if is_cancelled():_finish("Load cancelled");return
 			_mutex.lock();_bounds=AABB();_sum=Vector3.ZERO;_samples.clear();_profile["cache_rejected"]=true;_mutex.unlock()
 			if not _publish({"reset":true,"data":PackedByteArray(),"start":0,"count":0}):_finish("Load cancelled");return
@@ -166,30 +192,35 @@ func _initialize_decoder(properties:int,mapping:Dictionary,binary:bool=false)->v
 	if not _gpu and not binary:chunk_size=mini(cpu_request,maxi(100,int(staging_budget_mb*1048576.0/(maxi(properties,60)*4*(8+cpu_workers*2)))))
 	_mutex.lock();_profile["backend"]="glsl" if _gpu else "gdscript_parallel";_profile["block_splats"]=chunk_size;_profile["cpu_workers"]=cpu_workers;_mutex.unlock()
 func _produce_source()->void:
+	_source=FileAccess.open(path,FileAccess.READ)
+	if not _source:_finish("Source could not be opened");return
+	_source_size=_source.get_length()
+	_stream=GSFileHashJob.Stream.new()
 	if path.get_extension().to_lower()=="gsres":_produce_binary();return
 	var ply:=PlyFile.new()
-	if ply.parse(path,max_vertices)!=OK:_finish(ply.error_message);return
+	if ply.parse(path,max_vertices,0,_source,_stream.append)!=OK:_finish(ply.error_message);return
 	if ply.size!=expected_count:_finish("Source changed after load admission");return
 	var mapping:=ply.document.gaussian_mapping()
 	_initialize_decoder(ply.properties.size(),mapping)
-	var file:=ply.document.open_reader()
-	if not file:_finish("Source could not be opened");return
+	var file:=_source
 	var error:=""
 	if _gpu:
 		var offset:=0
 		while offset<expected_count and not is_cancelled():
 			var reading:=Time.get_ticks_usec()
-			var chunk:=ply.document.read_vertices(file,mini(chunk_size,expected_count-offset),false)
+			var count:=mini(chunk_size,expected_count-offset)
+			var chunk:=ply.document.read_vertices(file,count,false,true)
 			measure("read_validate_us",Time.get_ticks_usec()-reading)
 			if chunk.has("error"):error=chunk.error;break
-			var count:=int(chunk.values.size()/ply.properties.size());var packing:=Time.get_ticks_usec()
-			var converted:=_gpu.convert(chunk.values,count,instance_id,Time.get_ticks_msec()*0.001,2 if _cache else 0)
+			var raw:PackedByteArray=chunk.packed if chunk.has("packed") else chunk.values.to_byte_array()
+			var packing:=Time.get_ticks_usec()
+			var converted:=_gpu.convert_bytes(raw,count,instance_id,Time.get_ticks_msec()*0.001,2 if _cache else 0)
 			measure("gpu_convert_us",Time.get_ticks_usec()-packing)
 			if converted.has("error"):error=converted.error;break
-			if not _ingest(converted,chunk.values,ply,offset):break
+			if not _ingest(converted,PackedFloat32Array(),ply,offset,raw):break
 			offset+=count
 	else:error=_produce_parallel(file,ply)
-	file.close();_finish(error)
+	_finish(error)
 func _produce_parallel(file:FileAccess,ply:PlyFile)->String:
 	var pending:Array[Dictionary]=[];var offset:=0;var error:=""
 	var mapping:=ply.document.gaussian_mapping()
@@ -214,14 +245,17 @@ func _produce_parallel(file:FileAccess,ply:PlyFile)->String:
 		if not _ingest(slot.result,slot.values,ply,int(slot.offset)):break
 	for slot in pending:WorkerThreadPool.wait_for_task_completion(slot.task)
 	return error
-func _ingest(converted:Dictionary,values:PackedFloat32Array,ply:PlyFile,offset:int)->bool:
+func _ingest(converted:Dictionary,values:PackedFloat32Array,ply:PlyFile,offset:int,raw:PackedByteArray=PackedByteArray())->bool:
 	var sampling:=Time.get_ticks_usec();var mapping:=ply.document.gaussian_mapping()
 	var sample_stride:=maxi(1,ceili(float(expected_count)/8192.0))
 	var samples:=PackedVector3Array()
 	var first_sample:=int((offset+sample_stride-1)/sample_stride)*sample_stride
 	for index in range(first_sample,offset+int(converted.count),sample_stride):
 		var base:=(index-offset)*ply.properties.size()
-		samples.append(Vector3(values[base+mapping.x],values[base+mapping.y],values[base+mapping.z]))
+		if raw.is_empty():
+			samples.append(Vector3(values[base+mapping.x],values[base+mapping.y],values[base+mapping.z]))
+		else:
+			samples.append(Vector3(raw.decode_float((base+mapping.x)*4),raw.decode_float((base+mapping.y)*4),raw.decode_float((base+mapping.z)*4)))
 	_mutex.lock()
 	_bounds=converted.aabb if offset==0 else _bounds.merge(converted.aabb);_sum+=converted.sum
 	for sample in samples:
@@ -232,15 +266,13 @@ func _ingest(converted:Dictionary,values:PackedFloat32Array,ply:PlyFile,offset:i
 	return _publish({"data":converted.data,"start":offset,"count":converted.count})
 
 func _produce_binary() -> void:
-	var meta := GaussianSplatResource.inspect_file(path, max_vertices)
+	var meta := GaussianSplatResource.inspect_file(path, max_vertices, 0, _source, _stream.append)
 	if meta.has("error") or int(meta.get("vertex_count", 0)) != expected_count:
 		_finish(meta.get("error", "Source changed after load admission"))
 		return
 	_initialize_decoder(60,{},true)
-	var file := FileAccess.open(path, FileAccess.READ)
-	file.seek(GaussianSplatResource.HEADER_BYTES)
-	var hashing := HashingContext.new()
-	hashing.start(HashingContext.HASH_SHA256)
+	var file:=_source
+	var hashing:=GSFileHashJob.Digest.new()
 	var offset := 0
 	var first := true
 	while offset < expected_count and not is_cancelled():
@@ -249,6 +281,7 @@ func _produce_binary() -> void:
 		if data.size() != count * GSConstants.SPLAT_STRUCT_BYTES:
 			_finish("Truncated binary splat payload")
 			return
+		_stream.append(data)
 		hashing.update(data)
 		var converted:=_prepared_block(data,count,offset)
 		if converted.has("error"):_finish(converted.error);return
@@ -264,18 +297,19 @@ func _produce_binary() -> void:
 
 func _prepared_block(data:PackedByteArray,count:int,offset:int,hash_input:bool=false)->Dictionary:
 	var processing:=Time.get_ticks_usec()
-	var values:=data.to_float32_array()
 	if _gpu and count<=_gpu.capacity:
-		var converted:=_gpu.convert(values,count,instance_id,Time.get_ticks_msec()*0.001,1 if hash_input else 0)
+		var converted:=_gpu.convert_bytes(data,count,instance_id,Time.get_ticks_msec()*0.001,1 if hash_input else 0)
 		if converted.has("error"):return converted
 		var samples:=PackedVector3Array();var stride:=maxi(1,ceili(float(expected_count)/8192.0))
 		for index in range(int((offset+stride-1)/stride)*stride,offset+count,stride):
-			var base:=(index-offset)*60;samples.append(Vector3(values[base],values[base+1],values[base+2]))
+			var base:=(index-offset)*GSConstants.SPLAT_STRUCT_BYTES
+			samples.append(Vector3(data.decode_float(base),data.decode_float(base+4),data.decode_float(base+8)))
 		_mutex.lock();_bounds=converted.aabb if offset==0 else _bounds.merge(converted.aabb);_sum+=converted.sum
 		for sample in samples:
 			if _samples.size()<8192:_samples.append(sample)
 		_mutex.unlock();measure("gpu_validate_patch_us",Time.get_ticks_usec()-processing)
 		return converted
+	var values:=data.to_float32_array()
 	for value in values:
 		if not is_finite(value):return {"error":"Non-finite binary splat value"}
 	var bounds:=AABB();var sum:=Vector3.ZERO;var samples:=PackedVector3Array()

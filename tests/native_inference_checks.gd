@@ -6,6 +6,11 @@ func check(value:bool,label:String)->void:
 	if not value:failures.append(label)
 func run()->void:
 	var args:=OS.get_cmdline_user_args()
+	if OS.get_name()=="Windows":
+		var digest:=GSFileHashJob.Digest.new()
+		digest.update("a".to_utf8_buffer())
+		digest.update("bc".to_utf8_buffer())
+		check(digest._native!=null and digest.finish().hex_encode()=="abc".sha256_text(),"Windows streaming verification agrees with Godot SHA-256 across chunks")
 	check(NativeMLBridge.availability().available,"verified native delivery reports available")
 	var segmenter:Object=NativeMLBridge.load_default_segmenter()
 	check(segmenter!=null and segmenter.call("is_ready"),"packaged MobileSAM models and verified CPU runtime initialize through GDScript")

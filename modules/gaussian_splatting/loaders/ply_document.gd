@@ -18,8 +18,9 @@ var properties: Array[Dictionary] = []
 var property_indices: Dictionary = {}
 var error_message := ""
 var _fast_float32 := false
+var consume_bytes:Callable
 
-func parse(source_path: String, max_vertices: int = 50000000, _legacy_max_file_bytes: int = 0) -> Error:
+func parse(source_path: String, max_vertices: int = 50000000, _legacy_max_file_bytes: int = 0, reader:FileAccess=null) -> Error:
 	vertex_count = 0
 	properties.clear()
 	property_indices.clear()
@@ -27,18 +28,18 @@ func parse(source_path: String, max_vertices: int = 50000000, _legacy_max_file_b
 	format_name = ""
 	error_message = ""
 	path = source_path
-	var file := FileAccess.open(path, FileAccess.READ)
+	var file := reader if reader else FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		return _fail("Cannot open PLY file", ERR_FILE_CANT_OPEN)
 	if file.get_length() < 4:
 		return _fail("PLY file is empty or too short to contain a signature", ERR_PARAMETER_RANGE_ERROR)
-	if bounded_line(file, 16).get("line", "").strip_edges() != "ply":
+	if bounded_line(file, 16, consume_bytes).get("line", "").strip_edges() != "ply":
 		return _fail("Missing PLY signature")
 	var current_element := ""
 	var found_vertices := false
 	var ended := false
 	while file.get_position() < mini(MAX_HEADER_BYTES, file.get_length()):
-		var header_line := bounded_line(file, MAX_HEADER_BYTES - file.get_position())
+		var header_line := bounded_line(file, MAX_HEADER_BYTES - file.get_position(), consume_bytes)
 		if header_line.has("error"): return _fail(header_line.error)
 		var line: String = header_line.line.strip_edges()
 		var parts := line.replace("\t", " ").split(" ", false)
@@ -99,7 +100,7 @@ func open_reader() -> FileAccess:
 		file.seek(data_offset)
 	return file
 
-func read_vertices(file: FileAccess, count: int, validate_values:bool=true) -> Dictionary:
+func read_vertices(file: FileAccess, count: int, validate_values:bool=true, allow_packed:bool=false) -> Dictionary:
 	if file == null or count <= 0:
 		return {"error": "Invalid vertex read"}
 	var result := PackedFloat32Array()
@@ -108,7 +109,7 @@ func read_vertices(file: FileAccess, count: int, validate_values:bool=true) -> D
 		for row in range(count):
 			if file.eof_reached():
 				return {"error": "Truncated ASCII PLY"}
-			var row_line := bounded_line(file, MAX_HEADER_BYTES)
+			var row_line := bounded_line(file, MAX_HEADER_BYTES, consume_bytes)
 			if row_line.has("error"): return row_line
 			var values: PackedStringArray = row_line.line.strip_edges().replace("\t", " ").split(" ", false)
 			if values.size() != properties.size():
@@ -119,9 +120,11 @@ func read_vertices(file: FileAccess, count: int, validate_values:bool=true) -> D
 				result[row * properties.size() + column] = values[column].to_float()
 	else:
 		var bytes := file.get_buffer(count * stride_bytes)
+		if consume_bytes.is_valid():consume_bytes.call(bytes)
 		if bytes.size() != count * stride_bytes:
 			return {"error": "Truncated binary PLY"}
 		if _fast_float32:
+			if allow_packed and not validate_values:return {"packed":bytes}
 			result = bytes.to_float32_array()
 		else:
 			var stream := StreamPeerBuffer.new()
@@ -182,12 +185,14 @@ func validate_gaussians() -> Error:
 		return _fail("Only complete SH degrees 0 through 3 are supported")
 	return OK
 
-static func bounded_line(file: FileAccess, limit: int) -> Dictionary:
+static func bounded_line(file: FileAccess, limit: int, consume:Callable=Callable()) -> Dictionary:
 	var line := PackedByteArray()
 	while line.size() <= limit and file.get_position() < file.get_length():
 		var start := file.get_position()
 		var chunk := file.get_buffer(mini(4096, limit - line.size() + 1))
+		if chunk.is_empty():return {"error":"Unreadable PLY line"}
 		var newline := chunk.find(10)
+		if consume.is_valid():consume.call(chunk if newline<0 else chunk.slice(0,newline+1))
 		if newline >= 0:
 			line.append_array(chunk.slice(0, newline))
 			file.seek(start + newline + 1)

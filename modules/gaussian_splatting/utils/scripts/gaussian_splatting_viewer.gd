@@ -815,6 +815,7 @@ func _begin_batch() -> void:
 	all_splats_loading_started.emit()
 
 func _start_next_job() -> void:
+	if _atlas_migration or _active_job or _closing:return
 	while not _pending.is_empty():
 		var id: int = _pending.pop_front()
 		if not _records.has(id):
@@ -825,6 +826,13 @@ func _start_next_job() -> void:
 			_records.erase(id)
 			continue
 		var offset := rasterizer.allocator.allocate(int(record.count) * GSConstants.SPLAT_STRUCT_BYTES)
+		# Only a fragmented append benefits from repacking. A scene transaction
+		# may have parked blocks outside _records and must retain their offsets.
+		if offset<0 and not _free_instance_ids.is_empty() and not _replacement and not composition_busy and not record.get("repack_attempted",false) and rasterizer.allocator.get_stats().free_splats>=int(record.count):
+			record["repack_attempted"]=true
+			_pending.push_front(id)
+			_repack_for_append(id)
+			return
 		if offset < 0 or _free_instance_ids.is_empty():
 			if offset >= 0:
 				rasterizer.allocator.free_block(offset)
@@ -862,6 +870,18 @@ func _start_next_job() -> void:
 		loading_started.emit(record.path)
 		return
 	_finish_batch()
+
+func _repack_for_append(id:int)->void:
+	var started:=Time.get_ticks_usec()
+	var generation:=_generation
+	var result:=await _migrate_atlas(_applied_config.duplicate(true))
+	if generation!=_generation or _closing or current_state!=ViewerState.LOADING:return
+	if _records.has(id):
+		_records[id].profile["repack_us"]=Time.get_ticks_usec()-started
+		if result!=OK:
+			_pending.erase(id)
+			_fail_record(id,"Could not consolidate the existing atlas",result)
+	_start_next_job.call_deferred()
 
 func _pump_job() -> void:
 	if not _active_job:

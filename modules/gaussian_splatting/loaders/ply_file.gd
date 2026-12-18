@@ -14,9 +14,10 @@ func _init(path: String = "") -> void:
 	if not path.is_empty():
 		parse(path)
 
-func parse(path: String, max_vertices: int = 50000000, _legacy_max_file_bytes: int = 0) -> Error:
+func parse(path: String, max_vertices: int = 50000000, _legacy_max_file_bytes: int = 0, reader:FileAccess=null, consume:Callable=Callable()) -> Error:
 	document = PLYDocument.new()
-	var result := document.parse(path, max_vertices)
+	document.consume_bytes=consume
+	var result := document.parse(path, max_vertices, 0, reader)
 	error_message = document.error_message
 	if result != OK:
 		return result

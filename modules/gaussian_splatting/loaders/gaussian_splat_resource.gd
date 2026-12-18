@@ -18,11 +18,13 @@ func is_valid() -> bool:
 func get_vram_size() -> int:
 	return splat_count * GSConstants.SPLAT_STRUCT_BYTES
 
-static func inspect_file(path: String, max_vertices: int = 50000000, _legacy_max_bytes: int = 0) -> Dictionary:
-	var file := FileAccess.open(path, FileAccess.READ)
+static func inspect_file(path: String, max_vertices: int = 50000000, _legacy_max_bytes: int = 0, reader:FileAccess=null, consume:Callable=Callable()) -> Dictionary:
+	var file := reader if reader else FileAccess.open(path, FileAccess.READ)
 	if not file or file.get_length() < HEADER_BYTES:
 		return {"error": "Cannot open binary splats or its header is incomplete"}
 	var header := file.get_buffer(HEADER_BYTES)
+	if header.size()!=HEADER_BYTES:return {"error":"Truncated binary splat header"}
+	if consume.is_valid():consume.call(header)
 	if header.decode_u32(0) != FORMAT_MAGIC or header.decode_u32(4) != FORMAT_VERSION or header.decode_u32(8) != GSConstants.SPLAT_STRUCT_BYTES:
 		return {"error": "Unsupported binary splat signature, version or stride"}
 	var count := header.decode_u64(16)
