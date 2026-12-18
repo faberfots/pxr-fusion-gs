@@ -73,6 +73,12 @@ func _depth(model:GSSceneMesh,pose:Transform3D,excluded:Array[RID],floor_height:
 		var contacts:=space.collide_shape(query,16)
 		for index in range(0,contacts.size(),2):depth=maxf(depth,contacts[index].distance_to(contacts[index+1]))
 	return depth
+func placement_blocked(model:GSSceneMesh)->bool:
+	var excluded:Array[RID]=[]
+	for body in model._bodies:excluded.append(body.get_rid())
+	var floor_height:float=_viewer.get_ref().camera_controller.ground_height()
+	return _depth(model,model.global_transform,excluded,floor_height)>TOLERANCE
+
 func fraction(poses:Dictionary)->float:
 	var viewer:Node=_viewer.get_ref();var excluded:Array[RID]=[]
 	for id in poses:

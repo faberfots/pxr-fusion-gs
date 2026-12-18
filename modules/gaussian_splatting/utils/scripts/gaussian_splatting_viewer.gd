@@ -102,6 +102,7 @@ var mesh_edit_shape_quality:GSMeshMotionJob.Quality=GSMeshMotionJob.Quality.FAST
 var _mesh_edit_guard:GSMeshEditGuard
 var _pending_asset_edit:Dictionary={}
 var _completed_asset_edit:Dictionary={}
+enum EditResult { REFUSED, PENDING, APPLIED, CONSTRAINED }
 var model_navigation_active:bool:
 	get:return _model_navigation!=null and _model_navigation.state!=GSModelNavigation.State.IDLE
 func get_model_navigation_state()->Dictionary:
@@ -313,6 +314,23 @@ func confirm_model_placement(use_original:bool=false)->bool:
 	if not placement_active or not _placement.ready or not is_instance_valid(_placement.model):return false
 	if not use_original and not _placement.target.is_finite():return false
 	var model:=_placement.model
+	if model.transform_locked:return false
+	if not use_original and model is GSSceneMesh and mesh_edit_collisions_enabled:
+		if not Engine.is_in_physics_frame():
+			_placement.request_confirmation()
+			return false
+		if model.has_deformation or model.motion_error!=OK:
+			_placement.refuse("Solid placement needs a rigid mesh. Choose Original to keep its authored pose.")
+			return false
+		if not prepare_asset_edits([model.model_id]):
+			_placement.feedback="Preparing solid shapes · Esc cancels"
+			return false
+		camera_controller.set_model_camera_collision(true)
+		var blocked:=_mesh_edit_guard.placement_blocked(model)
+		camera_controller.set_model_camera_collision(false)
+		if blocked:
+			_placement.refuse("Blocked by solid geometry · choose another spot")
+			return false
 	var frame_original:=use_original and (_placement.previous_initial_framing or _replacement!=null)
 	if use_original:model.global_transform=_placement.initial_node
 	_commit_replacement()
@@ -352,7 +370,10 @@ func cancel_model_placement()->void:
 func _physics_process(_delta:float)->void:
 	if not _pending_asset_edit.is_empty():
 		var request:=_pending_asset_edit;_pending_asset_edit={}
-		if apply_asset_edits(request.poses,request.node_space):_completed_asset_edit=request
+		var outcome:=request_asset_edits(request.poses,request.node_space)
+		if outcome!=EditResult.PENDING:
+			request.result=outcome
+			_completed_asset_edit=request
 	if _model_navigation:_model_navigation.step(_delta)
 	if placement_active and not _closing and not _composition_protecting:_placement.physics_update()
 	for id in _asset_picks.keys():
@@ -1515,7 +1536,7 @@ func commit_transform_edit(before: Dictionary, after: Dictionary) -> void:
 
 func undo_transform(redo: bool = false) -> bool:
 	stop_model_navigation()
-	if _atlas_migration or is_loading(): return false
+	if _atlas_migration or is_loading() or composition_busy or placement_active or not _pending_asset_edit.is_empty(): return false
 	var source := _transform_redo if redo else _transform_undo
 	if source.is_empty(): return false
 	var edit: Dictionary = source.back()
@@ -1523,7 +1544,7 @@ func undo_transform(redo: bool = false) -> bool:
 	var nodes := {}
 	for node in managed_assets:nodes[node.model_id]=node
 	for id in values:
-		if not nodes.has(id): return false
+		if not nodes.has(id) or nodes[id].transform_locked:return false
 	for id in values: nodes[id].global_transform = values[id]
 	source.pop_back()
 	if redo: _transform_undo.append(edit)
@@ -1714,19 +1735,30 @@ func prepare_asset_edits(ids:Array)->bool:
 	if not _mesh_edit_guard:_mesh_edit_guard=GSMeshEditGuard.new(self)
 	return _mesh_edit_guard.prepare(ids)
 func apply_asset_edits(poses:Dictionary,node_space:bool=false)->bool:
-	if _closing or _atlas_migration or composition_busy or placement_active or model_navigation_active:return true
+	return request_asset_edits(poses,node_space) in [EditResult.APPLIED,EditResult.CONSTRAINED]
+
+func request_asset_edits(poses:Dictionary,node_space:bool=false)->EditResult:
+	if poses.is_empty() or _closing or _atlas_migration or composition_busy or placement_active or model_navigation_active:return EditResult.REFUSED
 	for id in poses:
+		if not id is String:return EditResult.REFUSED
 		var node:=get_asset_by_id(id)
-		if not node or node.transform_locked or not poses[id] is Transform3D or not poses[id].is_finite() or absf(poses[id].basis.determinant())<1.0e-18:return true
-	if not prepare_asset_edits(poses.keys()):return false
+		if not node or node.transform_locked or not poses[id] is Transform3D or not poses[id].is_finite() or not is_finite(poses[id].basis.determinant()) or absf(poses[id].basis.determinant())<1.0e-18:return EditResult.REFUSED
+		if node is GSSceneMesh and mesh_edit_collisions_enabled and resolve_import_kind(node)!=GaussianSplat.ImportKind.ENVIRONMENT and (node.has_deformation or node.motion_error!=OK):
+			composition_progress.emit("Solid edits need rigid mesh geometry. Turn Solid off for this asset.")
+			return EditResult.REFUSED
+	if not prepare_asset_edits(poses.keys()):return EditResult.PENDING
 	var native:=false
 	for id in poses:
 		var node:=get_asset_by_id(id)
 		if node is GSSceneMesh and resolve_import_kind(node)!=GaussianSplat.ImportKind.ENVIRONMENT:native=true
 	if mesh_edit_collisions_enabled and native and not Engine.is_in_physics_frame():
 		if _completed_asset_edit.get("poses",{})==poses and _completed_asset_edit.get("node_space")==node_space:
-			_completed_asset_edit={};return true
-		_pending_asset_edit={"poses":poses.duplicate(),"node_space":node_space};return false
+			var completed:EditResult=_completed_asset_edit.result
+			_completed_asset_edit={}
+			return completed
+		_completed_asset_edit={}
+		_pending_asset_edit={"poses":poses.duplicate(),"node_space":node_space}
+		return EditResult.PENDING
 	var fraction:=1.0
 	if mesh_edit_collisions_enabled and native and _mesh_edit_guard:
 		camera_controller.set_model_camera_collision(true)
@@ -1743,8 +1775,10 @@ func apply_asset_edits(poses:Dictionary,node_space:bool=false)->bool:
 		var pose:Transform3D=GSMeshEditGuard.blend(current,poses[id],fraction)
 		if node_space:node.global_transform=pose
 		else:set_asset_edit_transform(node,pose)
-	if fraction<0.99999:composition_progress.emit("Solid contact · move along the surface. Turn Solid off for intentional overlaps.")
-	return true
+	if fraction<0.99999:
+		composition_progress.emit("Solid contact · move along the surface. Turn Solid off for intentional overlaps.")
+		return EditResult.CONSTRAINED
+	return EditResult.APPLIED
 func cancel_asset_edits()->void:
 	_pending_asset_edit.clear();_completed_asset_edit.clear()
 func get_asset_snapshot()->Array[Dictionary]:

@@ -8,6 +8,9 @@ var anchor:Anchor=Anchor.BASE_CENTRE
 var cursor:=Vector2.ZERO
 var target:=Vector3.INF
 var surface:="Reference floor"
+var feedback:=""
+var _confirmation_pose:=Transform3D.IDENTITY
+var _check_solid:=false
 var ready:=false
 var previous_initial_framing:=false
 var was_rendering:=false
@@ -42,20 +45,29 @@ func _init(owner:Node)->void:
 func lens(camera:Camera3D)->Array:
 	return [camera.projection,camera.fov,camera.size,camera.near,camera.far,camera.frustum_offset,camera.h_offset,camera.v_offset,viewer.get_viewport().get_visible_rect().size,viewer.get_viewport().size]
 func set_cursor(point:Vector2)->void:
+	if cursor.distance_to(point)>3:feedback="";_check_solid=false
 	if cursor.distance_to(point)>3 and _confirm:_confirm=false;_resolved=false
 	cursor=point
 func set_anchor(value:int)->void:
+	feedback="";_check_solid=false
 	anchor=clampi(value,0,1) as Anchor
 	_confirm=false;_resolved=false
 func invalidate_pick()->void:
+	_check_solid=false
 	_waiting=false;_gs=Vector3.INF;_request_id=-1
 	if _confirm:_resolved=false;_force_pick=true
 func request_confirmation()->void:
+	feedback="";_check_solid=false
 	var camera:Camera3D=viewer.get_camera()
 	if not camera:return
 	_confirm_cursor=cursor;_confirm_pose=camera.global_transform;_confirm_lens=lens(camera)
 	if _waiting:viewer.rasterizer.cancel_pick();_waiting=false;_request_id=-1
 	_confirm=true;_resolved=false;_force_pick=true
+func refuse(reason:String)->void:
+	feedback=reason
+	_confirm=false
+	_resolved=false
+	_check_solid=false
 func needs_gs_pick()->bool:
 	if model.import_kind==GaussianSplat.ImportKind.ENVIRONMENT:return false
 	for record in viewer._records.values():
@@ -89,6 +101,8 @@ func physics_update()->void:
 			var distance:float=(height-origin.y)/direction.y
 			if distance>=0 and distance<=camera.far:_base=origin+direction*distance;_base_surface="Reference floor"
 	_base_cursor=cursor;_base_pose=camera.global_transform;_base_lens=lens(camera)
+	if _check_solid and _confirm and _resolved and ready and target.is_finite() and matches(camera,_confirm_cursor,_confirm_pose,_confirm_lens) and model.global_transform==_confirmation_pose:
+		viewer.confirm_model_placement()
 func accept_pick(request_id:int,instance_id:int,point:Vector3)->void:
 	if not _waiting or request_id!=_request_id:return
 	_waiting=false
@@ -129,8 +143,17 @@ func update()->void:
 		if anchor==Anchor.ORIGIN:contact=_initial_edit.origin
 		var pose:=_initial_edit;pose.origin+=target-contact
 		viewer.set_asset_edit_transform(model,pose)
-	if _confirm and _resolved and ready and target.is_finite():viewer.confirm_model_placement()
+	if _confirm and _resolved and ready and target.is_finite():
+		if model is GSSceneMesh and viewer.mesh_edit_collisions_enabled:
+			_confirmation_pose=model.global_transform
+			_check_solid=true
+		else:viewer.confirm_model_placement()
 func snapshot()->Dictionary:
 	var valid:=target.is_finite()
 	var bounds:AABB=viewer.get_asset_world_bounds(model) if ready and is_instance_valid(model) else AABB()
-	return {"active":true,"kind":int(model.import_kind),"ready":ready,"valid":valid,"target":target,"surface":surface,"anchor":int(anchor),"bounds":bounds,"name":model.file_path.get_file() if is_instance_valid(model) else "Model","status":"Loading model…" if not ready else ("Point at a surface or reference floor" if not valid else ("Resolving surface…" if _confirm else "Click to place · Enter confirms · Esc cancels"))}
+	var status:="Click to place · Enter confirms · Esc cancels"
+	if not ready:status="Loading model…"
+	elif not valid:status="Point at a surface or reference floor"
+	elif feedback!="":status=feedback
+	elif _confirm:status="Resolving surface…"
+	return {"active":true,"kind":int(model.import_kind),"ready":ready,"valid":valid,"target":target,"surface":surface,"anchor":int(anchor),"bounds":bounds,"name":model.file_path.get_file() if is_instance_valid(model) else "Model","status":status}

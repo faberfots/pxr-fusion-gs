@@ -337,7 +337,7 @@ func _finish_numeric_edit()->void:
 func _apply_pending_numeric()->void:
 	if _pending_numeric.is_empty():return
 	if viewer.selected_model_id!=_numeric_model_id:_pending_numeric.clear();_finish_numeric_edit();return
-	if viewer.apply_asset_edits(_pending_numeric,true):
+	if viewer.request_asset_edits(_pending_numeric,true)!=GaussianSplattingViewer.EditResult.PENDING:
 		_pending_numeric.clear()
 		if _numeric_finish_pending:_numeric_finish_pending=false;_finish_numeric_edit()
 func _numeric_edit(kind:String,axis:int,value:float)->void:

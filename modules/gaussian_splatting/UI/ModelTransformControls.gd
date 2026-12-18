@@ -125,7 +125,7 @@ func _process(_delta:float)->void:
 		quality.select(viewer.mesh_edit_shape_quality)
 		quality.disabled=dragging or viewer.camera_controller.has_movement_blocker("model_transform")
 	%LocalSpace.set_pressed_no_signal(local_space);%LocalSpace.disabled=dragging
-	if dragging and not _pending_edit.is_empty() and viewer.apply_asset_edits(_pending_edit):
+	if dragging and not _pending_edit.is_empty() and viewer.request_asset_edits(_pending_edit)!=GaussianSplattingViewer.EditResult.PENDING:
 		_pending_edit.clear()
 		if _finish_when_ready:finish_drag(false)
 	selection_label.text=(("Locked · " if model.transform_locked else "")+model.file_path.get_file()) if model else "Click a model"
@@ -205,7 +205,7 @@ func apply_native_delta(delta:Transform3D)->void:
 	var poses:Dictionary={}
 	for selected in viewer.get_selected_assets():
 		if _group_edit.has(selected.model_id):poses[selected.model_id]=delta*_group_edit[selected.model_id]
-	_pending_edit=poses if not viewer.apply_asset_edits(poses) else {}
+	_pending_edit=poses if viewer.request_asset_edits(poses)==GaussianSplattingViewer.EditResult.PENDING else {}
 func finish_drag(cancelled:bool)->void:
 	if not cancelled and not _pending_edit.is_empty():_finish_when_ready=true;return
 	_pending_edit.clear();_finish_when_ready=false

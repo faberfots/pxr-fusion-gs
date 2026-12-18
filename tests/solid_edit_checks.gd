@@ -62,7 +62,18 @@ func run()->void:
 	print("SOLID GIZMO WALL STOP ",actor.global_position)
 	check(actor.global_position.x>0.0 and actor.global_position.x<0.6,"normal gizmo movement cannot tunnel through another GLB")
 	var stopped:=actor.global_transform
+	actor.transform_locked=true
+	check(not viewer.undo_transform() and actor.global_transform==stopped,"locked model refuses undo without consuming history")
+	check(not viewer.apply_asset_edits({actor.model_id:Transform3D.IDENTITY}) and viewer.request_asset_edits({actor.model_id:Transform3D.IDENTITY})==GaussianSplattingViewer.EditResult.REFUSED,"locked transforms return a truthful refusal")
+	actor.transform_locked=false
 	check(viewer.undo_transform() and actor.global_position.is_equal_approx(Vector3(-2,0.05,0)) and viewer.undo_transform(true) and actor.global_transform.is_equal_approx(stopped),"collision-clamped gizmo editing remains one exact undo and redo")
+	check(not viewer.apply_asset_edits({"missing":Transform3D.IDENTITY}) and not viewer.apply_asset_edits({}) and not viewer.apply_asset_edits({actor.model_id:Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO),Vector3.ZERO)}),"unknown, empty and degenerate edits cannot report success")
+	var at_wall:=actor.global_transform
+	at_wall.origin=Vector3(1,0,0)
+	await physics_frame
+	check(viewer._mesh_edit_guard.placement_blocked(actor)==false,"the contact pose is a valid placement")
+	actor.global_transform=at_wall
+	check(viewer._mesh_edit_guard.placement_blocked(actor),"a final placement intersecting another mesh is refused")
 	actor.position=Vector3(-2,0.05,0);await settle()
 	viewer.select_model_ids([gs.model_id,actor.model_id]);await settle()
 	var gs_before:=viewer.get_asset_edit_transform(gs);var actor_before:=actor.global_transform
