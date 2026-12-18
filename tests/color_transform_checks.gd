@@ -58,10 +58,14 @@ func run()->void:
 	await settle()
 	var pixel:=Vector2(root.size)*0.5
 	viewer._selection_pick_request=2001
-	viewer.rasterizer.request_pick(pixel,2001)
+	viewer._queue_asset_pick(pixel,2001)
 	await settle(0.3)
 	check(viewer.get_selected_model()==front,"pixel picking selects the visible foreground model despite overlapping bounds")
 	viewer.select_model_id("")
+	# The first pick starts a smooth focus. Test the next click on a stationary
+	# camera so GPU callback timing cannot accidentally turn it into a stale pick.
+	viewer.camera_controller.position_camera_at(Vector3(0,1,2.5),Vector3(0,1,0.5))
+	await settle()
 	var click_point:=viewer.get_camera().unproject_position(viewer.get_model_world_bounds(front).get_center())
 	var click_motion:=InputEventMouseMotion.new();click_motion.position=click_point;root.push_input(click_motion,true)
 	await process_frame
@@ -69,6 +73,16 @@ func run()->void:
 	click=InputEventMouseButton.new();click.button_index=MOUSE_BUTTON_LEFT;click.position=click_point;root.push_input(click,true)
 	await settle(0.3)
 	check(viewer.get_selected_model()==front,"left-click selection works with stretched viewport input coordinates")
+	var probe:={"done":false,"id":"pending"}
+	var receive:=func(_request,identity,_position):probe.done=true;probe.id=identity
+	viewer.model_probe_completed.connect(receive)
+	var fov:=viewer.get_camera().fov
+	viewer.request_model_probe(pixel)
+	viewer.get_camera().fov=fov+1
+	await settle(0.35)
+	check(probe.done and probe.id.is_empty() and viewer.get_selected_model()==front,"GS-only probe rejects a stale lens without changing the selection")
+	viewer.get_camera().fov=fov
+	viewer.model_probe_completed.disconnect(receive)
 	var picks:Array[int]=[]
 	viewer.rasterizer.model_pick_completed.connect(func(id,_instance,_point):picks.append(id))
 	viewer.rasterizer.request_pick(pixel,3001)

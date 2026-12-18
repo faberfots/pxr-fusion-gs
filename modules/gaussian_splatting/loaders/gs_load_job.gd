@@ -309,7 +309,7 @@ func _produce_cached(meta:Dictionary)->bool:
 		if entry.get("hash_kind","")=="sha256-8k" and _gpu and count<=_gpu.capacity:
 			var converted:=_prepared_block(data,count,offset,true)
 			if converted.has("error") or converted.cache_leaf_hashes.hex_encode()!=entry.sha256:file.close();return false
-			if not _publish({"data":converted.data,"start":offset,"count":count}):file.close();return false
+			if not _publish({"data":converted.data,"start":offset,"count":count,"cached":true}):file.close();return false
 			offset+=count;continue
 		if not GSPreparedCache.verify(data,entry):file.close();return false
 		var local:=0
@@ -318,7 +318,7 @@ func _produce_cached(meta:Dictionary)->bool:
 			var piece:=data.slice(local*240,(local+amount)*240)
 			var converted:=_prepared_block(piece,amount,offset)
 			if converted.has("error"):file.close();return false
-			if not _publish({"data":converted.data,"start":offset,"count":amount}):file.close();return false
+			if not _publish({"data":converted.data,"start":offset,"count":amount,"cached":true}):file.close();return false
 			local+=amount;offset+=amount
 	file.close()
 	if _hash_thread:_hash_thread.wait_to_finish();_hash_thread=null

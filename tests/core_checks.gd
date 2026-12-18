@@ -17,6 +17,10 @@ func run() -> void:
 	check(allocator.allocate(2400) == 0, "allocator coalescing")
 	allocator.reset()
 	check(allocator.high_water_splats() == 0, "allocator reset high water")
+	var first:=allocator.allocate(720)
+	allocator.allocate(240)
+	allocator.free_block(first)
+	check(allocator.get_stats().free_splats==9 and allocator.get_stats().largest_free_span_splats==6 and not allocator.check_memory_guard(1680),"fragmented atlas distinguishes free space from the largest usable span")
 	var settings := GaussianSplattingConfig.create_default()
 	settings.memory_max_vram_budget_mb = 32
 	var plan := GaussianSplattingRasterizer.memory_plan(settings, Vector2i(128, 128))

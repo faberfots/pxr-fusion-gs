@@ -115,7 +115,7 @@ void main() {
 		if(group_accepted!=0u) {
 			uint end=group_offset+total;
 			atomicMax(grid[0],(end+SORT_WG*SORT_DIV-1u)/(SORT_WG*SORT_DIV));
-			atomicMax(grid[3],(end+gl_WorkGroupSize.x-1u)/gl_WorkGroupSize.x);
+			atomicMax(grid[3],min(65535u,(end+gl_WorkGroupSize.x-1u)/gl_WorkGroupSize.x));
 			atomicAdd(projected,group_projected);
 		}
 	}

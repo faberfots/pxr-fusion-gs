@@ -83,6 +83,8 @@ func test_sort(rasterizer: GaussianSplattingRasterizer, count: int) -> bool:
 			print("MISMATCH ", i, " actual ", result.decode_u32(i * 4), " expected ", expected[i])
 			return false
 	rd.buffer_clear(rasterizer.descriptors.tile_bounds.rid, 0, rasterizer.descriptors.tile_bounds.size)
+	# Emulate a device with only two X groups for large boundary scans.
+	if count>1024:rd.buffer_update(rasterizer.descriptors.grid_dimensions.rid,12,4,PackedInt32Array([2]).to_byte_array())
 	list = rasterizer.context.compute_list_begin()
 	rasterizer.pipeline_manager.get_pipeline("gsplat_boundaries").call(rasterizer.context, list, PackedByteArray(), [], rasterizer.descriptors.grid_dimensions.rid, 12)
 	rasterizer.context.compute_list_end()

@@ -72,4 +72,8 @@ func _align_up(size: int, alignment: int) -> int:
 	return ((size + alignment - 1) / alignment) * alignment
 
 func get_stats() -> Dictionary:
-	return {"total_capacity_mb": total_capacity_bytes / 1048576.0, "used_mb": used_bytes / 1048576.0, "utilization_percent": 100.0 * used_bytes / maxi(1, total_capacity_bytes), "free_chunks_count": _free_ranges.size(), "allocations": _allocations.size()}
+	var largest:=0
+	for span in _free_ranges:largest=maxi(largest,span[1])
+	return {"total_capacity_mb": total_capacity_bytes / 1048576.0, "used_mb": used_bytes / 1048576.0, "utilization_percent": 100.0 * used_bytes / maxi(1, total_capacity_bytes), "free_chunks_count": _free_ranges.size(), "allocations": _allocations.size(),
+		"free_splats":(total_capacity_bytes-used_bytes)/ALLOCATION_ALIGNMENT,
+		"largest_free_span_splats":largest/ALLOCATION_ALIGNMENT}

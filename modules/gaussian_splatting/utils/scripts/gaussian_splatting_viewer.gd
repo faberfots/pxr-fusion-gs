@@ -122,7 +122,7 @@ func stop_model_navigation()->void:
 func set_model_navigation_speed(value:float)->void:
 	if _model_navigation:_model_navigation.speed=clampf(value,0.1,50.0)
 var _asset_picks:Dictionary={}
-var _asset_pick_ignore:=-1
+
 var _asset_revision:=0
 var managed_assets:Array[Node3D]:
 	get:
@@ -169,14 +169,14 @@ var _hybrid_error := ""
 signal model_clicked(model_id:String,world_position:Vector3)
 signal model_probe_completed(request_id:int,model_id:String,world_position:Vector3)
 var _model_probe_request:=-1
-var _model_probe_ignore:=-1
+
 func request_model_probe(screen_position:Vector2)->int:
 	# A read-only pick uses the existing GPU path without invoking camera focus.
 	if is_loading() or composition_busy or placement_active or _atlas_migration or not rasterizer:return -1
 	cancel_model_probe(_model_probe_request)
+	_selection_pick_request=-1
 	_request_serial+=1;_model_probe_request=_request_serial
-	if _mesh_models.is_empty():rasterizer.request_pick(screen_position,_request_serial)
-	else:_queue_asset_pick(screen_position,_request_serial)
+	_queue_asset_pick(screen_position,_request_serial)
 	_force_redraw=true;_last_activity=0.0
 	return _request_serial
 func cancel_model_probe(request_id:int)->void:
@@ -380,9 +380,12 @@ func _physics_process(_delta:float)->void:
 		var pick:Dictionary=_asset_picks[id]
 		if pick.mesh_done:continue
 		var camera:=get_camera()
-		if not camera:continue
-		var point:Vector2=pick.point*get_viewport().get_visible_rect().size/Vector2(get_viewport().size)
-		var origin:=camera.project_ray_origin(point);var direction:=camera.project_ray_normal(point)
+		if not camera:
+			pick.mesh_done=true
+			_finish_asset_pick(id)
+			continue
+		var origin:Vector3=pick.origin
+		var direction:Vector3=pick.ray
 		var query:=PhysicsRayQueryParameters3D.create(origin,origin+direction*camera.far,GSSceneMesh.PICK_LAYER)
 		var hit:=get_world_3d().direct_space_state.intersect_ray(query)
 		pick.mesh_done=true;pick.mesh="";pick.mesh_position=Vector3.INF
@@ -446,7 +449,13 @@ func _ready() -> void:
 	_state_machine.state_changed.connect(_on_state_changed)
 	model_registry_changed.connect(func():
 		_force_redraw = true
+		_asset_revision+=1
 		_selection_pick_request=-1
+		_asset_picks.clear()
+		if _model_probe_request>=0:
+			var pending:=_model_probe_request
+			_model_probe_request=-1
+			model_probe_completed.emit(pending,"",Vector3.INF)
 		if rasterizer:rasterizer.cancel_pick()
 		if placement_active:_placement.invalidate_pick()
 	)
@@ -868,8 +877,10 @@ func _pump_job() -> void:
 	var interactive:=_count_loaded_models()>0
 	var budget_ms:=config.loading_schedule_budget_ms if interactive else maxf(config.loading_schedule_budget_ms,8.0)
 	var deadline:=pumping+int(budget_ms*1000.0)
-	while submitted<config.loading_upload_budget_mb*1048576 and Time.get_ticks_usec()<deadline:
-		if rasterizer.queued_upload_bytes()>=config.loading_staging_budget_mb*1048576:break
+	var stride:=GSConstants.SPLAT_STRUCT_BYTES
+	while Time.get_ticks_usec()<deadline:
+		var remaining:=mini(config.loading_upload_budget_mb*1048576-submitted,config.loading_staging_budget_mb*1048576-rasterizer.queued_upload_bytes())
+		if remaining<stride:break
 		var chunk:Dictionary=record.get("pending_upload",{})
 		if chunk.is_empty():chunk=_active_job.take_chunk()
 		if chunk.is_empty():
@@ -880,10 +891,10 @@ func _pump_job() -> void:
 			rasterizer.clear_splat_data(int(record.offset),int(record.count)*GSConstants.SPLAT_STRUCT_BYTES)
 			continue
 		var cursor:=int(chunk.get("cursor",0))
-		var amount:=mini(32768,int(chunk.count)-cursor)
-		var bytes:PackedByteArray=chunk.data.slice(cursor*240,(cursor+amount)*240)
+		var amount:=mini(mini(32768,int(chunk.count)-cursor),remaining/stride)
+		var bytes:PackedByteArray=chunk.data.slice(cursor*stride,(cursor+amount)*stride)
 		var uploading:=Time.get_ticks_usec()
-		var result := rasterizer.upload_splat_data(bytes,int(record.offset)+(int(chunk.start)+cursor)*240)
+		var result := rasterizer.upload_splat_data(bytes,int(record.offset)+(int(chunk.start)+cursor)*stride)
 		record.profile.upload_enqueue_us+=Time.get_ticks_usec()-uploading
 		if result != OK:
 			_cancel_job()
@@ -891,13 +902,16 @@ func _pump_job() -> void:
 			_start_next_job()
 			return
 		submitted+=bytes.size()
+		record.profile["peak_pump_bytes"]=maxi(submitted,int(record.profile.get("peak_pump_bytes",0)))
 		chunk["cursor"]=cursor+amount
 		record["pending_upload"]=chunk if cursor+amount<int(chunk.count) else {}
 		record.profile["upload_submissions"]=int(record.profile.get("upload_submissions",0))+1
 		record.uploaded+=amount
 		_batch_loaded+=amount
 		var node:GaussianSplat=record.node.get_ref()
-		if config.loading_progressive_preview and not composition_busy and is_instance_valid(node) and node.is_visible_in_tree():
+		# Cached chunks can be staged while source SHA is in flight. They must
+		# remain invisible until the complete source has been verified.
+		if config.loading_progressive_preview and not chunk.get("cached",false) and not composition_busy and is_instance_valid(node) and node.is_visible_in_tree():
 			record["preview"]=true;_force_redraw=true
 			rasterizer.update_instance_transform(record.instance_id,node.global_transform,true)
 			if not record.profile.has("preview_scheduled"):
@@ -1116,7 +1130,7 @@ func _process(delta: float) -> void:
 			continue
 		var effective: bool = node.is_visible_in_tree()
 		if basis_changed or not record.transform.is_equal_approx(node.global_transform) or effective != record.visible:
-			if not _mesh_models.is_empty():_asset_revision+=1
+			_asset_revision+=1
 			record.transform = node.global_transform
 			record.visible = effective
 			rasterizer.update_instance_transform(record.instance_id, record.transform, effective)
@@ -1336,48 +1350,18 @@ func _unhandled_input(event: InputEvent) -> void:
 			cancel_model_probe(_model_probe_request)
 			_request_serial += 1
 			_selection_pick_request=_request_serial
-			if _mesh_models.is_empty():rasterizer.request_pick(event.position*input_scale,_request_serial)
-			else:_queue_asset_pick(event.position*input_scale,_request_serial)
+			_queue_asset_pick(event.position*input_scale,_request_serial)
 			_last_activity = 0.0
 
 func _on_model_pick_completed(request_id:int,instance_id:int,position:Vector3)->void:
 	if _asset_picks.has(request_id):
 		var pick:Dictionary=_asset_picks[request_id];pick.gpu_done=true;pick.instance=instance_id;pick.gs_position=position
 		_finish_asset_pick(request_id);return
-	if request_id==_model_probe_request:
-		_model_probe_request=-1;_model_probe_ignore=request_id
-		var identity:=""
-		for record in _records.values():
-			var node:GaussianSplat=record.node.get_ref()
-			if is_instance_valid(node) and record.status=="loaded" and record.instance_id==instance_id:identity=node.model_id;break
-		model_probe_completed.emit(request_id,identity,position);return
+	# Only a pending request can change focus or selection. The lower-level
+	# pick_completed signal stays available to independent renderer clients.
 	if request_id==_placement_pick_id:
-		if placement_active:_placement.accept_pick(request_id,instance_id,position)
-		return
-	if request_id!=_selection_pick_request:return
-	_selection_pick_request=-1
-	for record in _records.values():
-		var node=record.node.get_ref()
-		if is_instance_valid(node) and record.status=="loaded" and record.instance_id==instance_id:
-			if _selection_additive: toggle_model_selection(node.model_id)
-			else: select_model_id(node.model_id)
-			model_clicked.emit(node.model_id,position)
-			return
-	select_model_id("")
-
-func _on_pick_completed(_request_id: int, position: Vector3) -> void:
-	if _request_id==_asset_pick_ignore:_asset_pick_ignore=-1;return
-	if _asset_picks.has(_request_id):return
-	if _request_id==_model_probe_ignore:_model_probe_ignore=-1;return
-	if _request_id==_model_probe_request:
-		_model_probe_request=-1;model_probe_completed.emit(_request_id,"",Vector3.INF);return
-	if _request_id==_placement_pick_id:
-		if placement_active:_placement.accept_pick(_request_id,0,Vector3.INF)
 		_placement_pick_id=-1
-		return
-	if position.is_finite():
-		splat_clicked.emit(position)
-		camera_controller.focus_on_position(position)
+		if placement_active:_placement.accept_pick(request_id,instance_id,position)
 
 func preload_file(path: String) -> void:
 	if preloader:
@@ -1568,7 +1552,7 @@ func _connect_renderer_signals() -> void:
 		stop_rendering()
 		_report_error(message, code)
 	)
-	rasterizer.pick_completed.connect(_on_pick_completed)
+
 
 func _migrate_atlas(requested: GaussianSplattingConfig) -> Error:
 	var plan := GaussianSplattingRasterizer.memory_plan(requested, (Vector2(get_viewport().size) * requested.default_render_scale).ceil())
@@ -1881,8 +1865,16 @@ func _finish_mesh_import(path:String,session:GSPlacementSession,replace_scene:bo
 
 func _queue_asset_pick(point:Vector2,id:int)->void:
 	_asset_picks.clear()
-	_asset_picks[id]={"point":point,"mesh_done":false,"gpu_done":total_splats_to_load==0,"instance":0,"gs_position":Vector3.INF,"pose":get_camera().global_transform,"lens":_asset_pick_lens(),"viewport":get_viewport().size,"generation":_generation,"revision":_asset_revision}
-	if total_splats_to_load>0:rasterizer.request_pick(point,id)
+	var camera:=get_camera()
+	var pixel:=point*get_viewport().get_visible_rect().size/Vector2(get_viewport().size)
+	var has_gs:=total_splats_to_load>0
+	_asset_picks[id]={"point":point,"mesh_done":_mesh_models.is_empty(),"mesh":"","mesh_position":Vector3.INF,
+		"gpu_done":not has_gs,"instance":0,"gs_position":Vector3.INF,"camera":camera.get_instance_id(),
+		"origin":camera.project_ray_origin(pixel),"ray":camera.project_ray_normal(pixel),
+		"pose":camera.global_transform,"lens":_asset_pick_lens(),"viewport":get_viewport().size,
+		"generation":_generation,"revision":_asset_revision}
+	if has_gs:rasterizer.request_pick(point,id)
+	elif _mesh_models.is_empty():_finish_asset_pick.call_deferred(id)
 func _asset_pick_lens()->Array:
 	var camera:=get_camera()
 	return [camera.projection,camera.fov,camera.size,camera.near,camera.far,camera.frustum_offset,camera.h_offset,camera.v_offset]
@@ -1891,24 +1883,31 @@ func _finish_asset_pick(id:int)->void:
 	var pick:Dictionary=_asset_picks[id]
 	if not pick.mesh_done or not pick.gpu_done:return
 	_asset_picks.erase(id)
-	_asset_pick_ignore=id
-	if pick.generation!=_generation or pick.revision!=_asset_revision or pick.viewport!=get_viewport().size or pick.lens!=_asset_pick_lens() or not get_camera().global_transform.is_equal_approx(pick.pose):
+
+	var camera:=get_camera()
+	if not camera or camera.get_instance_id()!=pick.camera or pick.generation!=_generation or pick.revision!=_asset_revision or pick.viewport!=get_viewport().size or pick.lens!=_asset_pick_lens() or not camera.global_transform.is_equal_approx(pick.pose):
+		if id==_selection_pick_request:_selection_pick_request=-1
 		if id==_model_probe_request:_model_probe_request=-1;model_probe_completed.emit(id,"",Vector3.INF)
 		return
 	var identity:String=pick.mesh;var point:Vector3=pick.mesh_position
-	var origin:Vector3=get_camera().global_position
+	var origin:Vector3=pick.origin
+	var direction:Vector3=pick.ray
 	for record in _records.values():
 		var node:GaussianSplat=record.node.get_ref()
-		if is_instance_valid(node) and record.status=="loaded" and record.instance_id==pick.instance and pick.gs_position.is_finite():
-			if identity.is_empty() or origin.distance_squared_to(pick.gs_position)<origin.distance_squared_to(point):identity=node.model_id;point=pick.gs_position
+		if is_instance_valid(node) and node.is_visible_in_tree() and record.status=="loaded" and record.instance_id==pick.instance and pick.gs_position.is_finite():
+			var depth:=direction.dot(pick.gs_position-origin)
+			if depth>=0 and (identity.is_empty() or depth<direction.dot(point-origin)):identity=node.model_id;point=pick.gs_position
 	if id==_model_probe_request:
-		_model_probe_request=-1;_model_probe_ignore=id;model_probe_completed.emit(id,identity,point);return
+		_model_probe_request=-1;model_probe_completed.emit(id,identity,point);return
 	if id!=_selection_pick_request:return
 	_selection_pick_request=-1
 	if identity.is_empty():select_model_id("");return
 	if _selection_additive:toggle_model_selection(identity)
 	else:select_model_id(identity)
 	model_clicked.emit(identity,point)
+	if _mesh_models.is_empty():
+		splat_clicked.emit(point)
+		camera_controller.focus_on_position(point)
 
 func frame_models(ids:Array)->bool:
 	if ids.size()==1:

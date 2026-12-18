@@ -139,6 +139,11 @@ func _initialize_on_render_thread() -> Error:
 	if not rd:
 		return ERR_UNAVAILABLE
 	var largest_group := maxi(config.tile_size * config.tile_size, maxi(config.shader_projection_workgroup_size, config.shader_radix_sort_workgroup_size))
+	var largest_x := maxi(config.tile_size,maxi(config.shader_projection_workgroup_size,config.shader_radix_sort_workgroup_size))
+	if largest_x > rd.limit_get(RenderingDevice.LIMIT_MAX_COMPUTE_WORKGROUP_SIZE_X):
+		return ERR_PARAMETER_RANGE_ERROR
+	if config.tile_size > rd.limit_get(RenderingDevice.LIMIT_MAX_COMPUTE_WORKGROUP_SIZE_Y):
+		return ERR_PARAMETER_RANGE_ERROR
 	if largest_group > rd.limit_get(RenderingDevice.LIMIT_MAX_COMPUTE_WORKGROUP_INVOCATIONS):
 		return ERR_PARAMETER_RANGE_ERROR
 	var shared_bytes := config.shader_radix_sort_workgroup_size * config.shader_radix_sort_partition_division * 28 + 1024
@@ -482,6 +487,7 @@ func _deliver_pick(generation:int,epoch:int,request_id:int,instance_id:int,posit
 func request_pick(screen_position: Vector2, request_id: int) -> void:
 	var pixel := Vector2i(screen_position * float(render_scale[0]))
 	if pixel.x < 0 or pixel.y < 0 or pixel.x >= _texture_size.x or pixel.y >= _texture_size.y:
+		model_pick_completed.emit(request_id,0,Vector3.INF)
 		pick_completed.emit(request_id, Vector3.INF)
 		return
 	_mutex.lock()
@@ -554,6 +560,7 @@ func get_stats() -> Dictionary:
 	snapshot["texture_size"] = _texture_size
 	snapshot["tile_dims"] = tile_dims
 	snapshot["atlas_capacity"] = atlas_capacity_splats
+	if allocator:snapshot["atlas_allocation"]=allocator.get_stats()
 	snapshot["pair_capacity"] = pair_capacity
 	snapshot["gpu_budget_bytes"] = int(_allocation_plan.get("budget", 0))
 	snapshot["pipeline_stats"] = snapshot.get("pipeline_stats", {})

@@ -22,9 +22,11 @@ func run()->void:
 	var first:Dictionary=viewer.get_load_profiles().back()
 	check(model.is_loaded and first.cache_written,"cold import publishes a complete prepared cache")
 	var bounds:=viewer.get_model_world_bounds(model)
+	viewer.config.loading_progressive_preview=true
 	model=await load_model(viewer,path)
 	var second:Dictionary=viewer.get_load_profiles().back()
 	check(model.is_loaded and second.get("cache_hit",false),"repeat import verifies and uses the prepared payload")
+	check(not second.has("preview_scheduled"),"cached bytes cannot appear as a preview before source verification")
 	check(viewer.get_model_world_bounds(model).is_equal_approx(bounds) and second.bytes==37*240,"cache preserves exact population and rendered bounds")
 	var cache:=GSPreparedCache.new();cache.directory=viewer.config.loading_cache_directory
 	var meta:=cache.candidate(path,37,FileAccess.get_file_as_bytes(path).size());cache.release()
