@@ -4,6 +4,7 @@ extends Resource
 ## GPU resources are touched only through the render-thread owner.
 signal loaded
 signal frame_failed(message: String, code: int)
+signal capacity_sampled(overflow:bool,pressure:float)
 signal pick_completed(request_id: int, world_position: Vector3)
 signal model_pick_completed(request_id:int,instance_id:int,world_position:Vector3)
 var config: GaussianSplattingConfig
@@ -51,6 +52,7 @@ var _pick_epoch := 0
 var _depth_rid := RID()
 var _sampler := RID()
 var _reported_overflow := false
+var _target_serial:=0
 var _allocation_plan: Dictionary = {}
 var shadow_pass:GSShadowPass
 var shadow_request:Dictionary={}
@@ -426,7 +428,7 @@ func render_on_render_thread(depth: RID = RID(), scene_depth_enabled: bool = fal
 		_readback_pending = true
 		_last_readback_ms = now
 		var generation := _generation
-		var result := rd.buffer_get_data_async(descriptors.histogram.rid, _receive_stats.bind(generation), 0, 16)
+		var result := rd.buffer_get_data_async(descriptors.histogram.rid, _receive_stats.bind(generation,_target_serial), 0, 16)
 		if result != OK:
 			_readback_pending = false
 	if pick.z > 0 and not _pick_inflight:
@@ -448,11 +450,11 @@ func sort_projected_pairs(boundary_override:RID=RID())->void:
 	pipeline_manager.get_pipeline("gsplat_boundaries").call(context,list,PackedByteArray(),[boundary_override] if boundary_override.is_valid() else [],descriptors.grid_dimensions.rid,12)
 	context.compute_list_end()
 
-func _receive_stats(bytes: PackedByteArray, generation: int) -> void:
+func _receive_stats(bytes: PackedByteArray, generation: int, target:int) -> void:
 	if generation != _generation:
 		return
 	_readback_pending = false
-	if bytes.size() < 16:
+	if target!=_target_serial or bytes.size() < 16:
 		return
 	_mutex.lock()
 	_stats.merge(context.get_memory_stats(), true)
@@ -461,8 +463,15 @@ func _receive_stats(bytes: PackedByteArray, generation: int) -> void:
 	_stats["sort_overflow"] = bytes.decode_u32(4) != 0
 	_stats["splats_rendered_frame"] = bytes.decode_u32(8)
 	_mutex.unlock()
-	if bytes.decode_u32(4)==0:_reported_overflow=false
-	if bytes.decode_u32(4) != 0 and not _reported_overflow:
+	_deliver_capacity.call_deferred(generation,target,bytes.decode_u32(4)!=0,float(bytes.decode_u32(0))/maxi(pair_capacity,1))
+
+func _deliver_capacity(generation:int,target:int,overflow:bool,pressure:float)->void:
+	if generation!=_generation or target!=_target_serial or not gpu_init_complete:return
+	if capacity_sampled.has_connections():
+		capacity_sampled.emit(overflow,pressure)
+		return
+	if not overflow:_reported_overflow=false
+	if overflow and not _reported_overflow:
 		_reported_overflow = true
 		call_deferred("emit_signal", "frame_failed", "Gaussian footprints exceeded the reserved tile-pair capacity. The last complete frame was preserved.", ERR_OUT_OF_MEMORY)
 
@@ -560,6 +569,7 @@ func resize(size: Vector2i) -> Error:
 		context.deletion_queue.free_rid(context.device, old_ranges.rid)
 		_texture_size = next
 		tile_dims = next_tiles
+		_target_serial+=1
 		_mutex.lock()
 		_stats.merge(context.get_memory_stats(), true)
 		_mutex.unlock()
@@ -575,6 +585,7 @@ func get_stats() -> Dictionary:
 	var snapshot := _stats.duplicate(true)
 	_mutex.unlock()
 	snapshot["texture_size"] = _texture_size
+	snapshot["effective_scale"]=float(render_scale[0])
 	snapshot["tile_dims"] = tile_dims
 	snapshot["atlas_capacity"] = atlas_capacity_splats
 	if allocator:snapshot["atlas_allocation"]=allocator.get_stats()

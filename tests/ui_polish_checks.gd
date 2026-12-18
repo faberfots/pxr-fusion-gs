@@ -138,5 +138,16 @@ func run()->void:
 	type_query("cmra");await settle()
 	key(KEY_ENTER);await settle()
 	check(ui.get_node("%CameraPanel").visible and not search.visible,"fuzzy search executes the existing camera command")
+	ui._toggle_panel(settings)
+	settings.get_node("%PerformanceSection").button_pressed=true
+	await settle()
+	var performance_mode:OptionButton=settings.get_node("%PerformanceMode")
+	check(performance_mode.item_count==4 and performance_mode.selected==0 and performance_mode.is_visible_in_tree(),"Workspace presents four performance policies with Automatic selected")
+	performance_mode.item_selected.emit(2)
+	await settle()
+	check(viewer.performance.profile==2 and settings.get_node("%PerformanceStats").text.contains("Tiles") and root.get_visible_rect().grow(1).encloses(GSUiScale.screen_rect(settings)),"performance telemetry reflects the live viewer and the panel fits")
+	root.get_texture().get_image().save_png("user://ui-performance.png")
+	settings.get_node("%GizmoSection").button_pressed=true
+	check(not settings.get_node("%PerformanceSettings").visible,"only one settings section expands at a time")
 	scene.free();await process_frame
 	print("UI POLISH COMPLETE: ",failures.size()," failures");quit(0 if failures.is_empty() else 1)

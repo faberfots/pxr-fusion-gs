@@ -52,14 +52,15 @@ func _ready() -> void:
 	color_panel=%ColorAdjustmentPanel
 	transform_controls=%ModelTransformControls
 	%SettingsPanel.get_node("%GizmoSettings").bind(transform_controls.gizmo_preferences)
-	for section in [["GizmoSection","GizmoSettings","Gizmo · appearance and snapping"],["AboutSection","AboutLicenses","About & licences"]]:
+	var sections:=[["PerformanceSection","PerformanceSettings","Performance · GPU headroom"],["GizmoSection","GizmoSettings","Gizmo · appearance and snapping"],["AboutSection","AboutLicenses","About & licences"]]
+	for section in sections:
 		var toggle:Button=%SettingsPanel.get_node("%"+section[0])
 		var content:Control=%SettingsPanel.get_node("%"+section[1])
 		var title:String=section[2]
 		toggle.toggled.connect(func(expanded):
 			# One expanded section keeps the floating workspace compact.
 			if expanded:
-				for other in [["GizmoSection","GizmoSettings"],["AboutSection","AboutLicenses"]]:
+				for other in sections:
 					if other[1]!=content.name:
 						%SettingsPanel.get_node("%"+other[0]).button_pressed=false
 			content.visible=expanded;toggle.text=title+(" ▾" if expanded else " ▸")
@@ -67,6 +68,17 @@ func _ready() -> void:
 		)
 	status_label.visibility_changed.connect(func():status_label.get_parent().visible=status_label.visible)
 	_connect_signals();_initialize_ui_state()
+	var mode:OptionButton=%SettingsPanel.get_node("%PerformanceMode")
+	for option in viewer.RenderPolicy.OPTIONS:mode.add_item(option[0])
+	mode.select(viewer.performance.profile)
+	mode.item_selected.connect(func(index:int):
+		var error:=viewer.set_performance_profile(index)
+		mode.select(viewer.performance.profile)
+		if error!=OK:_performance_notice("Performance setting unchanged · "+error_string(error))
+		_refresh_performance()
+	)
+	viewer.performance_notice.connect(_performance_notice)
+	%SettingsPanel.get_node("%PerformanceSettings").visibility_changed.connect(_refresh_performance)
 	%ClearBeforeImport.toggled.connect(func(enabled):
 		%ImportModeHelp.text="Start fresh · current models will be replaced." if enabled else "Add to this scene · existing models stay in place."
 	)
@@ -451,8 +463,34 @@ func _sync_drive(navigation:Dictionary) -> void:
 		%CameraPanel.get_node("%DriveSpeed").set_value_no_signal(navigation.speed)
 		%CameraPanel.get_node("%DriveSpeed").visible=navigation.active
 
+var _next_performance_ms:=0
+
+func _performance_notice(message:String)->void:
+	if viewer.is_loading() or viewer.composition_busy:return
+	status_label.text=message
+	status_label.show()
+	status_timer.start(3.0)
+
+func _refresh_performance()->void:
+	if not is_inside_tree() or not is_instance_valid(viewer) or not viewer.rasterizer:return
+	var panel:Control=%SettingsPanel
+	if not panel.get_node("%PerformanceSettings").is_visible_in_tree():return
+	_next_performance_ms=Time.get_ticks_msec()+400
+	var stats:=viewer.rasterizer.get_stats()
+	var pressure:=100.0*float(stats.get("tile_splat_pairs",0))/maxi(1,stats.pair_capacity)
+	panel.get_node("%TilePressure").value=pressure
+	panel.get_node("%PerformanceInfo").text=viewer.RenderPolicy.OPTIONS[viewer.performance.profile][1]
+	var state:=viewer.performance.describe(stats.effective_scale,viewer.config.default_render_scale)
+	var detail:="%s\nTiles %.0f%% · GS memory %.0f / %.0f MiB" % [state,pressure,viewer.rasterizer.tracked_gpu_bytes()/1048576.0,stats.gpu_budget_bytes/1048576.0]
+	var profiles:=viewer.get_load_profiles()
+	if not profiles.is_empty():
+		var last:Dictionary=profiles.back()
+		detail+="\n%s · %.2f s · verified in %.2f s" % ["Cache" if last.get("cache_hit",false) else "Import",last.get("complete_us",0)/1e6,last.get("source_hash_us",0)/1e6]
+	panel.get_node("%PerformanceStats").text=detail
+
 func _process(_delta: float) -> void:
 	if not is_instance_valid(viewer): return
+	if %SettingsPanel.visible and Time.get_ticks_msec()>=_next_performance_ms:_refresh_performance()
 	var navigation:=viewer.get_model_navigation_state()
 	_sync_drive(navigation)
 	for action in ["Home","FrameSelected","FrameAll","OrbitMode"]:%CameraPanel.get_node("%"+action).disabled=navigation.active

@@ -18,3 +18,11 @@ Godot 4.8 stable, Windows RTX 4070 Laptop, 1142 × 648, High, Bali plus Suzuki, 
 | Updated with native verification | 3788, 4311, 4317 | 4139 | 4311 |
 
 The mean improved by 2.10× on this fixture. A separate first import into an empty prepared-cache folder took 5651 ms with the updated loader. That run could still benefit from OS caching. The sample is too small to estimate tail latency or generalize to other hardware. The test scripts include loading_cache, loading_gpu, loading_parallel, loading_scheduler, loading_progressive, loading_checkpoint, migration_recovery, native_inference and large_scene.
+
+## Dynamic resolution
+
+Open Workspace settings → Performance. Automatic (default), Balanced and Maximum responsiveness reserve progressively more tile space. Maximum fidelity keeps the requested resolution. These are session settings. The quality preset still owns the target resolution and atlas budget. The panel reports tile usage, tracked GS memory, the last import or cache timing, and any temporary change.
+
+The viewer can reduce render resolution to 25% of native. It takes six consecutive healthy samples with headroom before each recovery step. It discards pressure from retired targets and invalidates outstanding screen picks on resize. At minimum scale or in Maximum fidelity the viewer reports the limit and continues trying as the view changes. Reducing resolution cannot solve every case, for example when even a single tile exceeds capacity. Resolution control never changes the source files or resident population.
+
+The rendering suite exercises a real one-pair GPU limit, recovery to a visible image, two consecutive injected overflows, late feedback, resource counts, full resolution restoration and fidelity mode. The same test passed locally at project defaults and with MSAA disabled. The workspace controls passed at 1142 × 648 and 1908 × 960.

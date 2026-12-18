@@ -145,6 +145,9 @@ var _atlas_migration: GSAtlasMigration
 var _deferred_registration: Array[WeakRef] = []
 var _clear_after_migration := false
 signal configuration_migration_changed(active: bool)
+signal performance_notice(message:String)
+const RenderPolicy=preload("res://modules/gaussian_splatting/utils/scripts/gs_render_policy.gd")
+var performance:=RenderPolicy.new()
 signal configuration_migration_progress(fraction:float)
 
 var _applied_config: GaussianSplattingConfig
@@ -451,14 +454,7 @@ func _ready() -> void:
 	model_registry_changed.connect(func():
 		_force_redraw = true
 		_asset_revision+=1
-		_selection_pick_request=-1
-		_asset_picks.clear()
-		if _model_probe_request>=0:
-			var pending:=_model_probe_request
-			_model_probe_request=-1
-			model_probe_completed.emit(pending,"",Vector3.INF)
-		if rasterizer:rasterizer.cancel_pick()
-		if placement_active:_placement.invalidate_pick()
+		_invalidate_screen_queries()
 	)
 	if not config:
 		config = GaussianSplattingConfig.create_default()
@@ -619,14 +615,14 @@ func _apply_config() -> void:
 			_free_instance_ids.append(i)
 		_attach_compositor(get_camera())
 	else:
-		rasterizer.render_scale[0] = config.default_render_scale
 		rasterizer.model_scale[0] = config.default_model_scale
 		rasterizer.should_enable_heatmap[0] = config.enable_heatmap_by_default
-		var resize_result := rasterizer.resize(get_viewport().size)
-		if resize_result != OK:
-			rasterizer.render_scale[0] = _applied_config.default_render_scale
-			config.default_render_scale = _applied_config.default_render_scale
-			_report_error("Render scale exceeds available GPU texture headroom", resize_result)
+		if not _applied_config or not is_equal_approx(config.default_render_scale,_applied_config.default_render_scale):
+			var resize_result:=_set_render_scale(config.default_render_scale)
+			if resize_result!=OK:
+				if _applied_config:config.default_render_scale=_applied_config.default_render_scale
+				_report_error("Render scale exceeds available GPU texture headroom",resize_result)
+			else:performance.reset()
 	_update_color_uniforms()
 	var camera_fov:=config.camera_default_fov
 	if _applied_config and get_camera() and is_equal_approx(config.camera_default_fov,_applied_config.camera_default_fov):camera_fov=get_camera().fov
@@ -1203,8 +1199,57 @@ func is_rendering() -> bool:
 func is_loading() -> bool:
 	return current_state == ViewerState.LOADING or _mesh_job!=null or _composition_protecting or _composition_restoring
 
-func _on_viewport_resized() -> void:
+func _invalidate_screen_queries()->void:
+	_selection_pick_request=-1
+	_asset_picks.clear()
+	if _model_probe_request>=0:
+		var pending:=_model_probe_request
+		_model_probe_request=-1
+		model_probe_completed.emit(pending,"",Vector3.INF)
+	if rasterizer:rasterizer.cancel_pick()
 	if placement_active:_placement.invalidate_pick()
+
+func _set_render_scale(value:float)->Error:
+	if not rasterizer or not rasterizer.gpu_init_complete:return ERR_UNAVAILABLE
+	var previous:float=rasterizer.render_scale[0]
+	rasterizer.render_scale[0]=value
+	var result:=rasterizer.resize(get_viewport().size)
+	if result!=OK:
+		rasterizer.render_scale[0]=previous
+		return result
+	_invalidate_screen_queries()
+	_update_hybrid_presentation()
+	_force_redraw=true
+	return OK
+
+func set_performance_profile(index:int)->Error:
+	if index<0 or index>=RenderPolicy.OPTIONS.size():return ERR_INVALID_PARAMETER
+	if _atlas_migration or _applying_config or composition_busy or _closing:return ERR_BUSY
+	if index==RenderPolicy.Profile.FIDELITY:
+		var result:=_set_render_scale(config.default_render_scale)
+		if result!=OK:return result
+	performance.profile=index as RenderPolicy.Profile
+	performance.reset()
+	_force_redraw=true
+	return OK
+
+func _adapt_to_capacity(overflow:bool,pressure:float,source_id:int)->void:
+	if not rasterizer or source_id!=rasterizer.get_instance_id() or _closing or _atlas_migration or _applying_config or _composition_protecting:return
+	var current:float=rasterizer.render_scale[0]
+	var blocked:=performance.limited
+	var goal:=performance.sample(overflow,pressure,current,config.default_render_scale)
+	if is_equal_approx(current,goal):
+		if blocked!=performance.limited:performance_notice.emit(performance.describe(current,config.default_render_scale))
+		return
+	if _set_render_scale(goal)!=OK:
+		performance.limited=true
+		if not blocked:performance_notice.emit("GPU memory is tight · current resolution retained")
+		return
+	if overflow:performance.retries+=1
+	performance_notice.emit(performance.describe(goal,config.default_render_scale))
+
+func _on_viewport_resized() -> void:
+	_invalidate_screen_queries()
 	if rasterizer:
 		var result := rasterizer.resize(get_viewport().size)
 		if result == OK:
@@ -1570,6 +1615,8 @@ func _apply_queued_configuration() -> void:
 	_apply_config()
 
 func _connect_renderer_signals() -> void:
+	performance.reset()
+	rasterizer.capacity_sampled.connect(_adapt_to_capacity.bind(rasterizer.get_instance_id()))
 	rasterizer.model_pick_completed.connect(_on_model_pick_completed)
 	rasterizer.frame_failed.connect(func(message, code):
 		stop_rendering()

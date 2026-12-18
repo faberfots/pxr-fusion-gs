@@ -91,6 +91,46 @@ func run() -> void:
 	await RenderingServer.frame_post_draw
 	center=root.get_texture().get_image().get_pixelv(pixel)
 	check(center.r>0.1,"Gaussian display remains visible after live atlas migration")
+	var renderer:=viewer.rasterizer
+	var serial:=renderer._target_serial
+	var requested:=viewer.config.default_render_scale
+	var before:=renderer.get_stats()
+	viewer._selection_pick_request=921
+	renderer._deliver_capacity(renderer._generation,serial,true,1.1)
+	var reduced:float=renderer.render_scale[0]
+	check(reduced<requested and viewer.is_rendering() and viewer._selection_pick_request==-1,"overflow lowers resolution, cancels stale screen queries and keeps rendering")
+	renderer._deliver_capacity(renderer._generation,serial,true,1.1)
+	check(is_equal_approx(renderer.render_scale[0],reduced),"stale pressure from a retired render target cannot trigger another retry")
+	renderer._deliver_capacity(renderer._generation,renderer._target_serial,true,1.1)
+	check(renderer.render_scale[0]<reduced and viewer.performance.retries==2,"two successive overflows receive distinct bounded retries")
+	for i in range(30):renderer._deliver_capacity(renderer._generation,renderer._target_serial,false,0.12)
+	var recovered:=renderer.get_stats()
+	check(is_equal_approx(renderer.render_scale[0],requested) and recovered.texture_size==before.texture_size and recovered.resource_count==before.resource_count and viewer.total_splats_to_load==1,"sustained headroom restores requested quality without resource growth or lost splats")
+	viewer.set_performance_profile(GaussianSplattingViewer.RenderPolicy.Profile.FIDELITY)
+	renderer._deliver_capacity(renderer._generation,renderer._target_serial,true,1.1)
+	check(viewer.performance.limited and renderer.get_stats().texture_size==before.texture_size,"fidelity mode reports pressure without lowering resolution")
+	viewer.set_performance_profile(GaussianSplattingViewer.RenderPolicy.Profile.AUTOMATIC)
+	for i in range(10):await process_frame
+	await RenderingServer.frame_post_draw
+	check(root.get_texture().get_image().get_pixelv(pixel).r>0.1,"the recovered framebuffer presents a visible Gaussian")
+	# Limit the logical pair budget within already allocated storage. The
+	# centered Gaussian crosses tile edges and must overflow this single slot.
+	var capacity:=renderer.pair_capacity
+	renderer._sync(func():renderer.pair_capacity=1)
+	viewer._force_redraw=true
+	var deadline:=Time.get_ticks_msec()+12000
+	while viewer.performance.retries==0 and Time.get_ticks_msec()<deadline:
+		await process_frame
+	renderer._sync(func():renderer.pair_capacity=capacity)
+	check(viewer.performance.retries>0 and viewer.is_rendering(),"real GPU overflow triggers recovery without stopping the viewer")
+	viewer._force_redraw=true
+	deadline=Time.get_ticks_msec()+12000
+	while Time.get_ticks_msec()<deadline:
+		await process_frame
+		if not renderer.get_stats().get("sort_overflow",true):break
+	await RenderingServer.frame_post_draw
+	check(not renderer.get_stats().get("sort_overflow",true) and root.get_texture().get_image().get_pixelv(pixel).r>0.1,"an actual valid frame replaces the overflow frame")
+	viewer.set_performance_profile(GaussianSplattingViewer.RenderPolicy.Profile.FIDELITY)
 	var model:GaussianSplat=viewer.managed_splats.keys()[0]
 	model.global_position.x=4.0
 	for i in range(15):await process_frame

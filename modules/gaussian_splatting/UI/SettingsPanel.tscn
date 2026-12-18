@@ -73,6 +73,45 @@ layout_mode = 2
 text = "Progressive import preview"
 tooltip_text = "Show resident data while loading; complete means every original splat has been verified. Object placement keeps its normal workflow."
 
+[node name="PerformanceSection" type="Button" parent="Body"]
+unique_name_in_owner = true
+layout_mode = 2
+toggle_mode = true
+text = "Performance · GPU headroom ▸"
+tooltip_text = "Choose how dense views affect resolution. Every Gaussian remains loaded."
+
+[node name="PerformanceSettings" type="VBoxContainer" parent="Body"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="PerformanceMode" type="OptionButton" parent="Body/PerformanceSettings"]
+unique_name_in_owner = true
+layout_mode = 2
+fit_to_longest_item = false
+tooltip_text = "Choose a resolution policy for this session. The quality preset sets the target."
+
+[node name="PerformanceInfo" type="Label" parent="Body/PerformanceSettings"]
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 2
+theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.82, 0.88, 0.96, 1)
+
+[node name="TilePressure" type="ProgressBar" parent="Body/PerformanceSettings"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 6)
+layout_mode = 2
+show_percentage = false
+tooltip_text = "How much of the GPU tile list the last frame used."
+
+[node name="PerformanceStats" type="Label" parent="Body/PerformanceSettings"]
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 2
+theme_override_font_sizes/font_size = 13
+
 [node name="GizmoSection" type="Button" parent="Body"]
 unique_name_in_owner = true
 layout_mode = 2
