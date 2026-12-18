@@ -27,6 +27,14 @@ The underlying ambient color/sky blend is Godot's existing [Environment lighting
 
 Portable glTF needs relative dependency URIs or embedded data. Absolute dependency URIs can be loaded locally but portable saving asks for a GLB or relative glTF export. Remote dependency fetching is unsupported. Copy any whole model folder for a linked glTF with external files.
 
+### Recover moved originals
+
+When a linked scene is missing a source, choose **Choose folder…** and select a folder containing the missing originals. The viewer searches its subfolders, skips links, and compares file type, length and SHA-256. A renamed file can match. For very large trees, pick a narrower folder. Search stops after 50,000 entries.
+
+Review the proposed paths and choose **Add to scene** or **Replace current scene** according to the import mode. The viewer checks the scene and files again before loading. Cancel keeps the current composition. Use **Save Scene** to keep the repaired paths in a new file. The original document stays unchanged during recovery.
+
+Keep external glTF buffers and textures beside the model in their original relative layout. The loader verifies them separately. Restore missing portable files inside their saved bundle.
+
 ## Ownership and preserved behavior
 
 The transform handles now use the Godot editor-gizmo runtime port for both GS and meshes. Combined, separate, planar, local/world and snapped interaction all submit to the same existing viewer pose/collision/undo owners. See [controls and integration](NATIVE_GIZMO.md).

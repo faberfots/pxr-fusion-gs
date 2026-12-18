@@ -105,6 +105,7 @@ func run()->void:
 	print("SAVE FAILURE CHECK result ",failed_save," source exists ",FileAccess.file_exists(source_b)," original hash ",saved_hash," after ",FileAccess.get_sha256(path))
 	check(failed_save!=OK and FileAccess.get_sha256(path)==saved_hash,"failed save preserves the previous composition file byte-for-byte")
 	Checks.fixture(source_b,2)
+	await verify_relink(viewer,ui,saved,poses,source_a)
 	var picker:FileDialog=ui.file_dialog
 	check("*.pxrscene" in str(picker.filters),"the existing Import file picker exposes the .pxrscene extension")
 	ui.get_node("%ClearBeforeImport").button_pressed=true
@@ -144,3 +145,57 @@ func run()->void:
 	scene.free();await process_frame
 	print("COMPOSITION CHECKS COMPLETE: ",failures.size()," failures")
 	quit(0 if failures.is_empty() else 1)
+
+func verify_relink(viewer:GaussianSplattingViewer,ui:Node,saved:Dictionary,poses:Array,source:String)->void:
+	var path:="user://moved-source.pxrscene"
+	var folder:=ProjectSettings.globalize_path("user://relink-test")
+	DirAccess.make_dir_recursive_absolute(folder.path_join("nested"))
+	var moved:=folder.path_join("nested/renamed.ply")
+	var scene:=saved.duplicate(true)
+	for i in [0,2]:
+		scene.models[i].relative_source="missing-original.ply"
+		scene.models[i].source=folder.path_join("missing-original.ply")
+	write(path,scene)
+	var before:=FileAccess.get_sha256(path)
+	var selected:=viewer.get_selected_model()
+	var file:=FileAccess.open(moved,FileAccess.WRITE)
+	var data:=FileAccess.get_file_as_bytes(source)
+	data[0]=0
+	file.store_buffer(data);file.close()
+	var wrong:=await GSComposition.new().preview_relink(path,folder,self)
+	check(wrong.has("error") and viewer.get_selected_model()==selected,"a same-size impostor cannot replace a missing file")
+	DirAccess.copy_absolute(ProjectSettings.globalize_path(source),moved)
+	var proposal:=await GSComposition.new().preview_relink(path,folder,self)
+	check(proposal.get("paths",{}).size()==2 and viewer.get_selected_model()==selected,"renamed subfolder match restores both references only after approval")
+	if proposal.has("error"):return
+	scene.models[0].name="Changed"
+	write(path,scene)
+	check(await viewer.open_composition(path,proposal)==ERR_INVALID_DATA and viewer.get_selected_model()==selected,"a changed manifest invalidates its relink proposal before replacement")
+	scene.models[0].name=saved.models[0].name;write(path,scene)
+	file=FileAccess.open(moved,FileAccess.WRITE);file.store_buffer(data);file.close()
+	check(await viewer.open_composition(path,proposal)==ERR_FILE_CORRUPT and viewer.get_selected_model()==selected,"a changed candidate fails the second fingerprint check")
+	DirAccess.copy_absolute(ProjectSettings.globalize_path(source),moved)
+	ui.get_node("%ClearBeforeImport").button_pressed=true
+	ui._import_interactive(path)
+	while viewer.composition_busy:await process_frame
+	await process_frame
+	var dialog=ui.get("_relink")
+	check(is_instance_valid(dialog) and dialog.visible,"interactive import offers a folder search for missing external models")
+	if not is_instance_valid(dialog):return
+	dialog.get_ok_button().pressed.emit()
+	await process_frame
+	check(dialog._folder.visible,"folder browser opens only after choosing to search")
+	dialog._folder.hide()
+	dialog._folder.dir_selected.emit(folder)
+	while dialog._search:await process_frame
+	check(dialog.visible and dialog._preview.paths.size()==2 and viewer.get_selected_model()==selected,"review lists both verified replacements without changing the viewer")
+	dialog.get_ok_button().pressed.emit()
+	await process_frame
+	while viewer.composition_busy:await process_frame
+	check(FileAccess.get_sha256(path)==before and viewer.get_selected_model()!=selected and viewer.get_selected_model().global_transform.is_equal_approx(poses[2]) and viewer.total_splats_to_load==8,"confirmed replacement restores the saved selection and matrix without editing the manifest")
+	ui._import_interactive(path)
+	while viewer.composition_busy:await process_frame
+	await process_frame
+	if is_instance_valid(ui._relink):ui._relink.get_cancel_button().pressed.emit()
+	await process_frame
+	check(not is_instance_valid(ui._relink) and not ui._dialog_open and viewer.total_splats_to_load==8,"cancelling recovery dismisses its dialog and preserves the restored scene")

@@ -27,6 +27,7 @@ var _migration_quality_disabled := false
 
 	## [NEW] Reference to the Scene Manager panel (lazy-loaded)
 var _dialog_open := false
+var _relink:ConfirmationDialog
 var scene_manager_panel: SceneManagerPanel = null
 var cognitive_panel: CognitivePanel = null # [NEW] The Neural HUD
 var color_panel:GSColorAdjustmentPanel
@@ -336,9 +337,26 @@ func _on_file_dialog_selected(path: String) -> void:
 	await _import_interactive(path)
 
 func _import_interactive(path:String,point:Vector2=Vector2.INF)->void:
+	if is_instance_valid(_relink):return
 	var replace_scene:bool=%ClearBeforeImport.button_pressed
 	var result:Error
-	if path.get_extension().to_lower()=="pxrscene":result=await viewer.open_composition(path) if replace_scene else await viewer.add_composition(path)
+	if path.get_extension().to_lower()=="pxrscene":
+		result=await viewer.open_composition(path) if replace_scene else await viewer.add_composition(path)
+		if result==ERR_FILE_MISSING_DEPENDENCIES and is_inside_tree():
+			%ClearBeforeImport.button_pressed=false
+			_dialog_open=true
+			viewer.set_camera_blocker("relink_scene",true)
+			var dialog:=preload("res://modules/gaussian_splatting/UI/SceneRelinkDialog.gd").new()
+			_relink=dialog
+			add_child(dialog)
+			dialog.offer(path,replace_scene)
+			var links:Dictionary=await dialog.decided
+			dialog.queue_free()
+			_relink=null
+			_dialog_open=false
+			viewer.set_camera_blocker("relink_scene",false)
+			if links.is_empty():return
+			result=await viewer.open_composition(path,links) if replace_scene else await viewer.add_composition(path,links)
 	else:result=viewer.begin_model_placement(path,point,%ImportKind.selected,replace_scene)
 	# Replacement is an explicit, one-import choice; the safe default returns afterward.
 	if result==OK:%ClearBeforeImport.button_pressed=false
@@ -447,6 +465,7 @@ func _process(_delta: float) -> void:
 
 func _exit_tree() -> void:
 	if is_instance_valid(cognitive_panel):cognitive_panel.queue_free()
+	if is_instance_valid(viewer):viewer.set_camera_blocker("relink_scene",false)
 	if is_instance_valid(viewer): viewer.set_camera_blocker("godot_ui", false)
 
 func _on_configuration_migration_changed(active: bool) -> void:

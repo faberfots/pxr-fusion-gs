@@ -397,15 +397,15 @@ func _physics_process(_delta:float)->void:
 
 func save_composition(path:String,include_assets:bool=false)->Error:
 	return await _run_composition(path,false,false,include_assets)
-func open_composition(path:String)->Error:
-	return await _run_composition(path,true)
-func add_composition(path:String)->Error:
-	return await _run_composition(path,true,true)
+func open_composition(path:String,links:Dictionary={})->Error:
+	return await _run_composition(path,true,false,false,links)
+func add_composition(path:String,links:Dictionary={})->Error:
+	return await _run_composition(path,true,true,false,links)
 func import_path(path:String)->Error:
 	if path.get_extension().to_lower()=="pxrscene":return await open_composition(path)
 	if GSSceneImportJob.supports(path):return OK if await load_mesh_from_path(path) else FAILED
 	return OK if load_new_splat_from_path(path) else FAILED
-func _run_composition(path:String,opening:bool,adding:bool=false,include_assets:bool=false)->Error:
+func _run_composition(path:String,opening:bool,adding:bool=false,include_assets:bool=false,links:Dictionary={})->Error:
 	stop_model_navigation()
 	if composition_busy or placement_active or is_loading() or _atlas_migration or _applying_config:
 		_report_error("Finish the current load or settings operation first.",ERR_BUSY);return ERR_BUSY
@@ -416,6 +416,7 @@ func _run_composition(path:String,opening:bool,adding:bool=false,include_assets:
 	var operation_started:=Time.get_ticks_usec()
 	cancel_asset_edits()
 	var operation:=GSComposition.new()
+	operation.approved_links=links.duplicate(true)
 	_composition=operation
 	set_camera_blocker("composition",true);composition_operation_changed.emit(true)
 	# The operation runs independently, so freeing the viewer cannot orphan its IO.

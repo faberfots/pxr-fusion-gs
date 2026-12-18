@@ -10,6 +10,9 @@ var cancelled := false
 var checkpoint:GSAtlasMigration
 var _hash_job:GSFileHashJob
 var profile:Dictionary={}
+# Only the interactive recovery dialog supplies a preview. Scene JSON never
+# supplies replacement paths. The original fingerprints remain authoritative.
+var approved_links:Dictionary={}
 signal completed(result:Dictionary)
 var _completed:=false
 var _staged_meshes:Array[GSSceneMesh]=[]
@@ -391,7 +394,7 @@ static func validate(document:Variant)->Dictionary:
 	if not settings.sun.is_empty():
 		if not numbers(settings.sun.get("pose"),12) or not numbers(settings.sun.get("color"),4) or not numbers([settings.sun.get("energy")],1) or settings.sun.energy<0:return failure("Invalid saved directional light.")
 	return document
-func read(path:String,viewer:Node)->Dictionary:
+static func read_manifest(path:String)->Dictionary:
 	var file:=FileAccess.open(path,FileAccess.READ)
 	if not file:return failure("Cannot open scene: "+path,ERR_FILE_NOT_FOUND)
 	if file.get_length()>MAX_DOCUMENT_BYTES:return failure("Scene description exceeds 16 MiB.",ERR_OUT_OF_MEMORY)
@@ -400,23 +403,98 @@ func read(path:String,viewer:Node)->Dictionary:
 	if parser.parse(content)!=OK:return failure("Scene JSON is invalid at line %d." % parser.get_error_line())
 	var document:=validate(parser.data)
 	if document.has("error"):return document
+	return {"document":document,"digest":content.sha256_text()}
+
+static func _source_path(path:String,entry:Dictionary,portable:bool)->String:
+	var base:=ProjectSettings.globalize_path(path).get_base_dir()
+	if portable:return GSSceneImportJob.local_asset(base,entry.relative_source)
+	var relative:String=entry.relative_source if entry.relative_source.is_absolute_path() else base.path_join(entry.relative_source).simplify_path()
+	return relative if FileAccess.file_exists(relative) else entry.source
+
+# Search only a user-selected folder. Skip links, cap traversal and yield
+# between batches. Unrelated sizes and extensions never enter the hash worker.
+func preview_relink(path:String,folder:String,tree:SceneTree)->Dictionary:
+	var parsed:=read_manifest(path)
+	if parsed.has("error"):return parsed
+	var document:Dictionary=parsed.document
+	if document.get("portable",false):return failure("Restore the missing files inside the portable bundle.",ERR_UNAUTHORIZED)
+	var wanted:Dictionary={}
+	var missing:Dictionary={}
+	for entry in document.models:
+		var original:=_source_path(path,entry,false)
+		if FileAccess.file_exists(original):continue
+		var extension:=original.get_extension().to_lower()
+		if extension not in ["ply","gsres","glb","gltf"]:return failure("Unsupported missing asset.")
+		var key:=extension+"|"+str(int(entry.bytes))
+		if not wanted.has(key):wanted[key]={}
+		var digest:String=entry.sha256.to_lower()
+		if not wanted[key].has(digest):wanted[key][digest]=[]
+		wanted[key][digest].append(entry.id)
+		missing[entry.id]=original
+	if missing.is_empty():return failure("No missing source files. Try opening the scene again.",ERR_SKIP)
+	var paths:Dictionary={}
+	var pending:Array[String]=[ProjectSettings.globalize_path(folder).simplify_path()]
+	var scanned:=0
+	while not pending.is_empty():
+		var base:String=pending.pop_back()
+		var dir:=DirAccess.open(base)
+		if not dir or dir.list_dir_begin()!=OK:continue
+		while true:
+			if cancelled:return failure("Search cancelled.",ERR_SKIP)
+			var name:=dir.get_next()
+			if name.is_empty():break
+			scanned+=1
+			if scanned>50000:return failure("This folder is too large. Choose a smaller folder.",ERR_OUT_OF_MEMORY)
+			if scanned%128==0:
+				await tree.process_frame
+				if cancelled:return failure("Search cancelled.",ERR_SKIP)
+			if dir.is_link(name):continue
+			var candidate:=base.path_join(name)
+			if dir.current_is_dir():
+				pending.append(candidate)
+				continue
+			var extension:=name.get_extension().to_lower()
+			if extension not in ["ply","gsres","glb","gltf"]:continue
+			var file:=FileAccess.open(candidate,FileAccess.READ)
+			if not file:continue
+			var key:=extension+"|"+str(file.get_length())
+			file.close()
+			if not wanted.has(key):continue
+			var result:=await fingerprint(candidate,tree)
+			if cancelled:return failure("Search cancelled.",ERR_SKIP)
+			if result.has("error") or not wanted[key].has(result.sha256):continue
+			for id in wanted[key][result.sha256]:paths[id]=candidate
+			wanted[key].erase(result.sha256)
+			if wanted[key].is_empty():wanted.erase(key)
+			if wanted.is_empty():
+				return {"digest":parsed.digest,"paths":paths,"originals":missing}
+	return failure("Found %d of %d missing references. Choose a folder containing all the originals." % [paths.size(),missing.size()],ERR_FILE_NOT_FOUND)
+
+func read(path:String,viewer:Node)->Dictionary:
+	var parsed:=read_manifest(path)
+	if parsed.has("error"):return parsed
+	var document:Dictionary=parsed.document
+	var portable:bool=document.get("portable",false)
+	if not approved_links.is_empty() and (portable or approved_links.digest!=parsed.digest):
+		return failure("Scene changed since the search. Open it again.",ERR_INVALID_DATA)
 	var splat_instances:=0
 	for entry in document.models:
 		if entry.get("asset_type","splat")=="splat":splat_instances+=1
 	if splat_instances>viewer.config.memory_max_instances:return failure("Scene exceeds the current atlas instance capacity.",ERR_OUT_OF_MEMORY)
 	var count:=0;var hashes:Dictionary={}
 	for entry in document.models:
-		var relative:String=entry.relative_source if entry.relative_source.is_absolute_path() else ProjectSettings.globalize_path(path).get_base_dir().path_join(entry.relative_source).simplify_path()
-		var source:String=relative if FileAccess.file_exists(relative) else entry.source
-		if document.get("portable",false):
-			source=GSSceneImportJob.local_asset(ProjectSettings.globalize_path(path).get_base_dir(),entry.relative_source)
-			if source.is_empty():return failure("Invalid portable asset location.",ERR_UNAUTHORIZED)
+		var source:=_source_path(path,entry,portable)
+		if portable and source.is_empty():return failure("Invalid portable asset location.",ERR_UNAUTHORIZED)
+		if not approved_links.is_empty():source=approved_links.paths.get(entry.id,source)
+		if not FileAccess.file_exists(source):
+			if portable:return failure("Missing file in the portable bundle: "+entry.relative_source,ERR_FILE_NOT_FOUND)
+			return failure("Missing original file: "+source.get_file(),ERR_FILE_MISSING_DEPENDENCIES)
 		var mesh:bool=entry.get("asset_type","splat")=="mesh"
 		if source.get_extension().to_lower() not in (["glb","gltf"] if mesh else ["ply","gsres"]):return failure("Unsupported source for this asset type.")
 		viewer.composition_progress.emit("Verifying original "+source.get_file())
 		if not hashes.has(source):hashes[source]=await fingerprint(source,viewer.get_tree())
 		if hashes[source].has("error"):return hashes[source]
-		if hashes[source].bytes!=entry.bytes or hashes[source].sha256!=entry.sha256:return failure("Original PLY differs from the saved scene: "+source)
+		if hashes[source].bytes!=entry.bytes or hashes[source].sha256!=entry.sha256.to_lower():return failure("Original asset differs from the saved scene: "+source)
 		if not mesh:
 			var metadata:=PlyConverter.inspect(source,viewer.config.max_vertices)
 			if metadata.has("error"):return metadata
