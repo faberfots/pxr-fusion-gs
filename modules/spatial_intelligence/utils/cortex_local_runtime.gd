@@ -16,7 +16,7 @@ var _next_check:=0
 var message:="Bundled Qwen is stopped; no inference process is running."
 func _ready()->void:set_process(false)
 func start_bundled()->Error:
-	if not policy or not policy.configuration_enabled:return ERR_UNAUTHORIZED
+	if not policy or not policy.can_start_bundled():return ERR_UNAUTHORIZED
 	if _thread or _host:return ERR_BUSY
 	if OS.get_name()!="Windows" or not OS.has_feature("x86_64") or not ClassDB.class_exists("CortexLocalModelHost"):return ERR_UNAVAILABLE
 	_mutex.lock();_cancelled=false;_done=false;_result={};_mutex.unlock()
@@ -43,7 +43,11 @@ func _prepare()->void:
 			if hash.finish().hex_encode()!=artifact.sha256:result={"error":"Bundled Qwen/runtime integrity check failed."};break
 		if result.is_empty() and not _stopping():
 			var host:Object=ClassDB.instantiate("CortexLocalModelHost")
-			if host.call("start",CortexAssets.resolve(data.executable),CortexAssets.resolve(data.model.path)):result={"host":host}
+			var executable:=CortexAssets.resolve(data.executable)
+			var model:=CortexAssets.resolve(data.model.path)
+			# Older installed extensions only expose the original fixed-context method.
+			var started:bool=host.call("start_with_context",executable,model,CortexProviders.QWEN_CONTEXT_TOKENS) if host.has_method("start_with_context") else host.call("start",executable,model)
+			if started:result={"host":host}
 			else:result={"error":host.call("get_last_error")}
 	_mutex.lock();_result=result;_done=true;_mutex.unlock()
 func _process(_delta:float)->void:

@@ -4,6 +4,7 @@ class InspectClient extends LLMClient:
 	var sent:Dictionary={}
 	func _begin_request(_url:String,_headers:PackedStringArray,body:Dictionary)->void:
 		sent=body.duplicate(true)
+		_is_busy=false # Simulate a completed transport before injecting tool results.
 var failures:Array[String]=[]
 var brain:Node
 func _initialize()->void:run.call_deferred()
@@ -119,6 +120,32 @@ func exercise_scope(viewer:GaussianSplattingViewer,model:GaussianSplat,panel:Cog
 	client.sent={}
 	brain.analyze_scene("No selection.")
 	check(client.sent.is_empty() and not brain._is_analyzing,"no selection fails closed before dispatch")
+	viewer.select_model_id(model.model_id)
+	var original_pose:=viewer.get_camera().global_transform
+	var calls:=[{"name":"move_camera","args":{"position":[0,1,4],"look_at":[0,1,0]}}]
+	brain.analyze_scene("Move the camera.")
+	brain._on_tool_calls(calls)
+	var dialog:ConfirmationDialog=panel.get_node("%ActionReview")
+	check(dialog.visible and dialog.dialog_text.contains("Move camera") and viewer.get_camera().global_transform.is_equal_approx(original_pose),"a reviewed command has no effect before acceptance")
+	dialog.canceled.emit()
+	check(not dialog.visible and not brain._is_analyzing and viewer.get_camera().global_transform.is_equal_approx(original_pose),"declining keeps the original pose")
+	brain.analyze_scene("Move the camera again.")
+	brain._on_tool_calls(calls)
+	viewer.select_model_id(other.model_id)
+	dialog.confirmed.emit()
+	check(viewer.get_camera().global_transform.is_equal_approx(original_pose) and not brain.can_show_undo(),"selection changed during review invalidates approval")
+	viewer.select_model_id(model.model_id)
+	brain.analyze_scene("Show me the asset.")
+	brain._on_tool_calls(calls)
+	dialog.confirmed.emit()
+	check(not viewer.get_camera().global_transform.is_equal_approx(original_pose) and brain.can_show_undo(),"approving a current request moves the camera and enables Undo")
+	check(brain.undo_reviewed_action()==OK and viewer.get_camera().global_transform.is_equal_approx(original_pose) and not brain.can_show_undo(),"Undo restores the original pose once")
+	brain.analyze_scene("One more view.")
+	brain._on_tool_calls(calls)
+	brain.set_session_limit(0)
+	check(not dialog.visible and not brain.policy.allows_action() and not brain.policy.allows_segmentation() and panel.get_node("%ApplyConnection").disabled and not panel.get_node("%SessionLimit").disabled,"Observe cancels pending commands and limits configuration and segmentation")
+	brain.set_session_limit(3)
+	check(not brain.policy.allows_action() and not panel.get_node("%ApplyConnection").disabled,"restoring owner controls requires fresh action consent")
 	brain.set_action_consent(false);brain.policy.local_enabled=false
 	brain._llm_client=previous;client.free()
 	settings.commit(saved)

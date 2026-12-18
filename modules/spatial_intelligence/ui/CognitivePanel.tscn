@@ -50,6 +50,24 @@ offset_bottom = 60.0
 placeholder_text = "Name this conversation"
 max_length = 100
 
+[node name="ActionReview" type="ConfirmationDialog" parent="."]
+unique_name_in_owner = true
+title = "Review Cortex commands"
+size = Vector2i(530, 260)
+ok_button_text = "Apply to scene"
+cancel_button_text = "Decline"
+dialog_autowrap = true
+theme = ExtResource("theme")
+
+[node name="EndTemporary" type="ConfirmationDialog" parent="."]
+unique_name_in_owner = true
+title = "End temporary chat?"
+size = Vector2i(440, 170)
+ok_button_text = "End chat"
+dialog_text = "Discard this conversation and its draft and return to your saved chats?"
+dialog_autowrap = true
+theme = ExtResource("theme")
+
 [node name="DeleteChatDialog" type="ConfirmationDialog" parent="."]
 unique_name_in_owner = true
 title = "Delete this conversation?"
@@ -254,6 +272,12 @@ layout_mode = 2
 text = "+ New"
 tooltip_text = "Start a separate conversation. Other chats and their drafts are kept."
 
+[node name="TemporaryChat" type="Button" parent="DraggableContainer/Panel/MainLayout/BodyScroll/Body/WorkspaceTabs/Ask/Content/ChatBar"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Temporary"
+tooltip_text = "Start a chat outside saved history. Your assistant and sharing settings still apply."
+
 [node name="RenameChat" type="Button" parent="DraggableContainer/Panel/MainLayout/BodyScroll/Body/WorkspaceTabs/Ask/Content/ChatBar"]
 unique_name_in_owner = true
 layout_mode = 2
@@ -323,11 +347,24 @@ layout_mode = 2
 text = "Allow local endpoint analysis"
 tooltip_text = "A loopback runtime can forward to a cloud service. Check its configuration."
 
+[node name="SessionLimit" type="OptionButton" parent="DraggableContainer/Panel/MainLayout/BodyScroll/Body/WorkspaceTabs/Ask/Content/SharingDetails"]
+unique_name_in_owner = true
+layout_mode = 2
+fit_to_longest_item = false
+tooltip_text = "Limit Cortex for this session. Changing this removes permission for scene actions. Your operating system account still owns this installation."
+
 [node name="ActionConsent" type="CheckButton" parent="DraggableContainer/Panel/MainLayout/BodyScroll/Body/WorkspaceTabs/Ask/Content/SharingDetails"]
 unique_name_in_owner = true
 layout_mode = 2
-text = "Allow AI camera and selection commands"
+text = "Let Cortex propose camera and selection changes"
 tooltip_text = "Local-owner authorization; an application host may deny it."
+
+[node name="UndoAssistant" type="Button" parent="DraggableContainer/Panel/MainLayout/BodyScroll/Body/WorkspaceTabs/Ask/Content"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+text = "Undo last Cortex change"
+tooltip_text = "Restore the camera and selection if the scene still matches."
 
 [node name="ChatScroll" type="PanelContainer" parent="DraggableContainer/Panel/MainLayout/BodyScroll/Body/WorkspaceTabs/Ask/Content"]
 unique_name_in_owner = true
@@ -856,6 +893,7 @@ max_length = 16000
 custom_minimum_size = Vector2(0, 44)
 
 [node name="ComposerHelp" type="Label" parent="DraggableContainer/Panel/MainLayout/AskComposer"]
+unique_name_in_owner = true
 layout_mode = 2
 text = "Enter to send · + New for another topic"
 theme_override_font_sizes/font_size = 13

@@ -6,6 +6,24 @@ const MAX_FILE_BYTES:=32*1024*1024
 var storage_path:String
 var last_error:=""
 var _load_failed:=false
+var _saved_chats:Dictionary={}
+var temporary:bool:
+	get:return not _saved_chats.is_empty()
+
+# A temporary conversation has a separate document. The persistent serializer
+# never sees a temporary title, draft or pending turn, including during teardown.
+func set_temporary(enabled:bool)->void:
+	if enabled==temporary:return
+	if enabled:
+		_save()
+		_saved_chats=_document
+		_document={"version":1,"active":"","chats":[]}
+		_new_chat()
+	else:
+		_document=_saved_chats
+		_saved_chats={}
+	changed.emit()
+
 var _document:Dictionary={"version":1,"active":"","chats":[]}
 
 func _init(path:String="user://cortex/conversations.json")->void:
@@ -87,6 +105,7 @@ func history(key:String,max_characters:int=12000)->Array:
 		result.append({"role":"assistant","content":turn.answer})
 	return result
 func _save()->Error:
+	if temporary:return OK
 	if _load_failed:last_error="Saved chats could not be read. They were preserved; new changes are in memory only.";return ERR_FILE_CORRUPT
 	var content:=JSON.stringify(_document,"\t",true,true).to_utf8_buffer()
 	if content.size()>MAX_FILE_BYTES:

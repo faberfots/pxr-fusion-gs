@@ -2,12 +2,14 @@ class_name CortexSegmentationService
 extends Node
 signal completed(result:Dictionary)
 signal activity_changed(active:bool)
+var policy:AIAccessPolicy
 var _worker:CortexSegmentationWorker
 var _serial:=0
 var _accepted:=0
 var last_result:Dictionary={}
 func _ready()->void:set_process(false)
 func request(image:Image,capture_id:String,settings:Dictionary,points:PackedVector2Array,labels:PackedInt32Array,text:String,rectangle:Rect2=Rect2(),has_box:bool=false,verify_only:bool=false)->Error:
+	if policy and not policy.allows_segmentation():return ERR_UNAUTHORIZED
 	if is_busy():return ERR_BUSY
 	if not verify_only and (not image or image.is_empty()):return ERR_INVALID_DATA
 	if not _worker:_worker=CortexSegmentationWorker.new()
@@ -18,6 +20,7 @@ func request(image:Image,capture_id:String,settings:Dictionary,points:PackedVect
 	return error
 func is_busy()->bool:return _worker!=null and _worker.status().busy
 func preview(mask:PackedByteArray,dimensions:Vector2i,capture_id:String)->Error:
+	if policy and not policy.allows_segmentation():return ERR_UNAUTHORIZED
 	if is_busy() or not _worker:return ERR_BUSY
 	_serial+=1;_accepted=_serial
 	var error:=_worker.submit({"id":_serial,"task":"preview","mask":mask,"size":dimensions,"capture_id":capture_id})

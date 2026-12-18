@@ -26,3 +26,9 @@ Open Workspace settings → Performance. Automatic (default), Balanced and Maxim
 The viewer can reduce render resolution to 25% of native. It takes six consecutive healthy samples with headroom before each recovery step. It discards pressure from retired targets and invalidates outstanding screen picks on resize. At minimum scale or in Maximum fidelity the viewer reports the limit and continues trying as the view changes. Reducing resolution cannot solve every case, for example when even a single tile exceeds capacity. Resolution control never changes the source files or resident population.
 
 The rendering suite exercises a real one-pair GPU limit, recovery to a visible image, two consecutive injected overflows, late feedback, resource counts, full resolution restoration and fidelity mode. The same test passed locally at project defaults and with MSAA disabled. The workspace controls passed at 1142 × 648 and 1908 × 960.
+
+## Cortex
+
+The [Cortex guide](CORTEX.md) describes temporary history, session limits, reviewed commands and Undo. The conversation test compares persisted bytes before and after a discarded temporary session. The rendered panel checks exercise a temporary draft, restoration, command rejection, stale approval, approval, Undo and loss of permission. Layout and chat checks ran at 1142 × 648 and 1908 × 960.
+
+The Windows native 0.4.4 build passed real local Qwen startup, cancellation, private questions, follow-up recall, MobileSAM image inference and ten tokenizer fixtures. The existing transport tests use synthetic requests. These results make no assertion about live cloud accounts, old credential revocation or external identity providers.

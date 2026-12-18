@@ -44,6 +44,29 @@ func _ready()->void:
 	%WorkspaceTabs.tab_changed.connect(func(_tab):_sync_composer_visibility())
 	%SharingToggle.toggled.connect(func(open):%SharingDetails.visible=open;_sync_sharing_summary())
 	%OpenChats.pressed.connect(_open_chats)
+	%TemporaryChat.pressed.connect(func():
+		if brain.conversations.temporary:%EndTemporary.popup_centered()
+		else:_switch_storage(true)
+	)
+	%EndTemporary.confirmed.connect(func():_switch_storage(false))
+	brain.action_review_requested.connect(func(description:String):
+		%ActionReview.dialog_text=description+"\n\nApply only if this matches your request."
+		%ActionReview.popup_centered()
+	)
+	brain.review_closed.connect(func():%ActionReview.hide())
+	%ActionReview.confirmed.connect(func():brain.resolve_review(true))
+	%ActionReview.canceled.connect(func():brain.resolve_review(false))
+	brain.undo_available.connect(func(available:bool):%UndoAssistant.visible=available)
+	%UndoAssistant.pressed.connect(func():
+		var result:int=brain.undo_reviewed_action()
+		_status("Previous view restored." if result==OK else "The view or permissions changed. Undo skipped.")
+	)
+	for item in AIAccessPolicy.SESSION_LIMITS:%SessionLimit.add_item(item[0])
+	%SessionLimit.item_selected.connect(func(index:int):
+		brain.set_session_limit(index)
+		_set_analysis_busy(false)
+		_sync_settings()
+	)
 	%ChatSelector.item_selected.connect(func(index):
 		_remember_draft()
 		brain.select_chat(str(%ChatSelector.get_item_metadata(index)));_set_analysis_busy(brain._is_analyzing)
@@ -76,6 +99,7 @@ func _ready()->void:
 	)
 	%ApplyConnection.pressed.connect(apply_connection)
 	%StartBundledQwen.pressed.connect(func():
+		if not brain.policy.configuration_enabled:return
 		var error:int=brain.local_runtime.start_bundled()
 		if error==OK:SIConfig.settings().select("qwen")
 		else:_status("Bundled Qwen could not start: "+error_string(error))
@@ -100,6 +124,7 @@ func _ready()->void:
 		CortexCredentials.forget(SIConfig.settings().active());brain.cancel_analysis();_credential_controls();_status("Local credential removed. Provider-side revocation is separate.")
 	)
 	%ClearSessionKeys.pressed.connect(func():
+		if not brain.policy.configuration_enabled:return
 		CortexCredentials.clear_sessions();brain.cancel_analysis();_credential_controls();_status("Session credentials cleared.")
 	)
 	%CloudConsent.toggled.connect(func(enabled):
@@ -191,23 +216,39 @@ func _open_chats()->void:
 	if kind=="segment" and brain.policy.configuration_enabled:choose_preset("scene")
 	%WorkspaceTabs.current_tab=0
 	input_field.grab_focus()
-	_status("One topic per chat. Choose + New to keep another conversation separate.")
+	_status("End this chat to return to saved conversations." if brain.conversations.temporary else "One topic per chat. Choose + New to keep another conversation separate.")
 func _rename_chat()->void:
 	var result:int=brain.conversations.rename_chat(_dialog_chat_id,%ChatName.text)
 	if result!=OK:_status("Enter a chat name between 1 and 100 characters.")
+func _switch_storage(enabled:bool)->void:
+	_remember_draft()
+	brain.set_temporary_chat(enabled)
+	_set_analysis_busy(false)
+	input_field.grab_focus()
+	_status("Temporary chat · ends when you close Cortex. Sharing settings still apply." if enabled else "Back to saved chats.")
+
 func _remember_draft()->void:brain.conversations.set_draft(input_field.text)
 func _render_chats()->void:
 	var chats:Dictionary=brain.conversations.snapshot();var chat:Dictionary=brain.conversations.active()
+	var ephemeral:bool=brain.conversations.temporary
+	%TemporaryChat.text="End chat" if ephemeral else "Temporary"
+	%TemporaryChat.tooltip_text="Discard this temporary chat and return to saved conversations." if ephemeral else "Keep messages out of saved history. Sharing permissions still apply."
+	for control in [%NewChat,%RenameChat,%DeleteChat]:control.visible=not ephemeral
+	%ChatSelector.disabled=ephemeral
+	%ComposerHelp.text="Enter to send · End chat to discard" if ephemeral else "Enter to send · + New for another topic"
+	%UndoAssistant.visible=brain.can_show_undo()
 	if chat.id!=_displayed_chat:vision_preview.texture=null;vision_preview.hide();_displayed_chat=chat.id
 	%ChatSelector.clear()
 	for item in chats.chats:
-		%ChatSelector.add_item(item.title);var index:int=%ChatSelector.item_count-1
+		%ChatSelector.add_item("Temporary chat" if ephemeral else item.title);var index:int=%ChatSelector.item_count-1
 		%ChatSelector.set_item_metadata(index,item.id);%ChatSelector.get_popup().set_item_tooltip(index,item.title)
 		if item.id==chat.id:%ChatSelector.select(index)
 	input_field.text=chat.draft
 	chat_feed.scroll_following=not chat.turns.is_empty()
 	chat_feed.clear()
-	if chat.turns.is_empty():
+	if chat.turns.is_empty() and ephemeral:
+		chat_feed.append_text("[color=#f07979][b]Temporary chat[/b][/color]\n\nNo local chat history. Closing Cortex discards this conversation. Your chosen assistant can still receive requests under the current sharing settings.")
+	elif chat.turns.is_empty():
 		chat_feed.append_text("[color=#a7d7e5][b]A fresh conversation[/b][/color]\n\nAsk your first question below, or try the example. Use + New for another topic.\n\n[color=#b0bcc8]Your chats are saved on this computer. Only recent answers from this chat and the same assistant are used for follow-up questions.[/color]")
 	for turn in chat.turns:
 		_print_user_message(turn.question)
@@ -217,6 +258,9 @@ func _render_chats()->void:
 	%ChatContext.text="%d chat%s · saved on this computer" % [chats.chats.size(),"" if chats.chats.size()==1 else "s"]
 	if not brain.conversations.last_error.is_empty():%ChatContext.text=brain.conversations.last_error
 	%ChatContext.tooltip_text="Questions, answers and drafts are stored locally as text. Pictures, keys and scene files are not stored in chats. Deleting a chat removes its local history; it cannot delete messages already sent to an external provider. Recent text is shared only with the same assistant, goal and scene scope."
+	if ephemeral:
+		%ChatContext.text="Temporary · no local history"
+		%ChatContext.tooltip_text="End chat or close Cortex to discard these messages. External providers may retain information already shared."
 	if chat_feed.get_line_count()>0:chat_feed.scroll_to_line(chat_feed.get_line_count()-1 if not chat.turns.is_empty() else 0)
 func _active_viewer()->GaussianSplattingViewer:
 	for viewer in get_tree().get_nodes_in_group("gaussian_splat_viewers"):
@@ -231,6 +275,7 @@ func hide_panel()->void:
 	input_field.release_focus();%SecretInput.clear();%SecretInput.secret=true
 	%RevealSecret.set_pressed_no_signal(false);%FullViewToggle.set_pressed_no_signal(false);_full_view(false)
 	brain.cancel_analysis();brain.segmentation.cancel();brain.connection_probe.cancel()
+	if brain.conversations.temporary:brain.set_temporary_chat(false)
 	brain.conversations.save()
 	_set_analysis_busy(false);visible=false;_is_visible=false
 func _sync_settings()->void:
@@ -262,8 +307,14 @@ func _sync_settings()->void:
 	%CloudConsent.set_pressed_no_signal(brain.policy.cloud_enabled)
 	%LocalConsent.set_pressed_no_signal(brain.policy.local_enabled)
 	%ActionConsent.set_pressed_no_signal(brain.policy.allows_action())
+	%ActionConsent.disabled=not brain.policy.may_authorize_actions()
+	%SessionLimit.disabled=not brain.policy.can_set_limit()
+	for index in range(AIAccessPolicy.SESSION_LIMITS.size()):
+		if brain.policy.session_limit==AIAccessPolicy.SESSION_LIMITS[index][1]:%SessionLimit.select(index)
 	%EngineStatus.text=actual.name+"  /  "+("Choose a model in Setup" if actual.model.is_empty() else actual.model)
-	%ApplyConnection.disabled=not brain.policy.configuration_enabled
+	for control in [%ApplyConnection,%StartBundledQwen,%AddConnection,%AskConnection,%SetupConnection,%ClearSessionKeys,%ForgetCredential]:
+		control.disabled=not brain.policy.configuration_enabled
+	_segmentation_activity(brain.segmentation.is_processing())
 	%ApplyVision.disabled=not brain.policy.configuration_enabled
 	_credential_controls();_vision_controls();_syncing=false;_set_analysis_busy(false);_sync_guidance()
 func choose_preset(id:String)->Error:
@@ -276,7 +327,7 @@ func choose_preset(id:String)->Error:
 	return OK
 func _open_advanced()->void:
 	if not brain.policy.configuration_enabled:
-		%WorkspaceTabs.tabs_visible=true;%WorkspaceTabs.current_tab=2;_status("Read-only settings. Configuration is managed by the application host.");return
+		%WorkspaceTabs.tabs_visible=true;%WorkspaceTabs.current_tab=2;_status("Read-only settings. Check the session limit under Assistant & sharing or contact your host.");return
 	if choose_preset("custom")==OK:%WorkspaceTabs.current_tab=2
 func _sync_guidance()->void:
 	var prefs:=SIConfig.settings().experience();var item:=CortexPresets.definition(prefs.preset)
@@ -340,7 +391,7 @@ func _credential_controls()->void:
 	if %CredentialSource.selected<0:return
 	var source:String=SOURCES[%CredentialSource.selected]
 	%EnvironmentName.editable=source=="environment"
-	%SecretInput.editable=source in ["session","vault"]
+	%SecretInput.editable=brain.policy.configuration_enabled and source in ["session","vault"]
 	%RevealSecret.disabled=not %SecretInput.editable
 	var profile:=SIConfig.settings().active()
 	%CredentialStatus.text=("Credential configured" if CortexCredentials.present(profile) else "No credential configured")+" · "+str(profile.credential_source)
@@ -410,7 +461,9 @@ func segment_capture()->void:
 		%MaskSelector.disabled=true;%MaskSelector.text="Finding…"
 		for canvas in [%SnapshotCanvas,%FullViewCanvas]:canvas.set_mask(null)
 func _segmentation_activity(active:bool)->void:
-	%SegmentButton.disabled=active;%ReleaseEngine.disabled=active;%TestEngine.disabled=active
+	%SegmentButton.disabled=active or not brain.policy.allows_segmentation()
+	%ReleaseEngine.disabled=active
+	%TestEngine.disabled=%SegmentButton.disabled
 	%CancelSegmentation.disabled=not active
 	if active:_segmentation_cancel_pending=false;set_process(true)
 	else:
@@ -489,7 +542,7 @@ func _set_analysis_busy(busy:bool)->void:
 	%CancelAnalysis.visible=busy
 	_sync_sharing_summary()
 	status_light.color=Color(1,0.65,0.25) if busy else Color(0.5,0.65,0.7)
-func _on_brain_responded(_message:String)->void:_set_analysis_busy(false);status_light.color=Color(0.35,0.9,0.7);_status("Answer ready. Follow up here, or choose + New for another topic.")
+func _on_brain_responded(_message:String)->void:_set_analysis_busy(false);status_light.color=Color(0.35,0.9,0.7);_status("Answer ready. End chat to discard this conversation." if brain.conversations.temporary else "Answer ready. Follow up here, or choose + New for another topic.")
 func _on_brain_failed(message:String)->void:
 	_set_analysis_busy(false);status_light.color=Color(1,0.3,0.3);_status(message)
 	if not brain.policy.allows_connection(SIConfig.settings().analysis_profile()):%SharingToggle.button_pressed=true
@@ -505,5 +558,6 @@ func _open_provider_portal()->void:
 func _exit_tree()->void:
 	_remember_draft()
 	brain.cancel_analysis();brain.segmentation.cancel()
+	if brain.conversations.temporary:brain.set_temporary_chat(false)
 	brain.conversations.save()
 	if is_instance_valid(_viewer):_viewer.cancel_model_probe(_probe_request);_viewer.set_camera_blocker("cortex_fullview",false);_viewer.set_camera_blocker("cortex_drag",false)

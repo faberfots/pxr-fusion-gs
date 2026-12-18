@@ -27,6 +27,23 @@ func run()->void:
 	client.policy.role=AIAccessPolicy.Role.ANALYST;client.policy.actions_enabled=true;profile.tools=true
 	client.send_request("fixture",{},"",profile)
 	check(client.envelope.body.tools.is_empty(),"analyst role cannot advertise scene commands even when a profile declares tools")
+	var restricted:=AIAccessPolicy.new()
+	restricted.configuration_enabled=false
+	restricted.consent_to_actions(true)
+	check(not restricted.can_set_limit() and not restricted.can_start_bundled() and not restricted.allows_action(),"a host-restricted analyst cannot grant themselves owner or operator privileges")
+	var local:=CortexProviders.profile("qwen")
+	var turns:=[{"role":"user","content":"ancient".repeat(280)},{"role":"assistant","content":"old"},{"role":"user","content":"new"},{"role":"assistant","content":"recent"}]
+	var context:={"visible_objects":[{"model_id":"item-1","name":"Bike"}],"spatial_graph":["x".repeat(5000)]}
+	client.envelope={}
+	client.send_request("What color?",context,"",local,turns)
+	var messages:Array=client.envelope.body.messages
+	check(messages.size()==4 and messages[1].content=="new" and messages[2].content=="recent" and str(messages).contains("item-1") and not str(messages).contains("spatial_graph") and context.has("spatial_graph"),"Qwen preserves the current question and newest whole pair while reducing oversized context")
+	client.envelope={}
+	client.send_request("🌟".repeat(700),{},"",local)
+	check(client.envelope.is_empty() and not client._is_busy,"oversized UTF-8 prompts are refused before contacting Qwen")
+	local.max_tokens=2048
+	client.send_request("hello",{},"",local)
+	check(client.envelope.is_empty(),"Qwen reserves space for the requested reply")
 	CortexCredentials.clear_sessions();client.free()
 	print("CORTEX TRANSPORT COMPLETE: ",failures.size()," failures")
 	quit(0 if failures.is_empty() else 1)

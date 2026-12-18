@@ -1,6 +1,8 @@
 class_name CortexProviders
 extends RefCounted
 ## Protocol definitions, never credentials or mutable user preferences.
+# The bundled server takes this limit from the application at startup.
+const QWEN_CONTEXT_TOKENS:=2048
 const DEFINITIONS := {
 	"openai": {"label":"OpenAI", "endpoint":"https://api.openai.com/v1", "environment":"OPENAI_API_KEY", "protocol":"openai"},
 	"anthropic": {"label":"Anthropic", "endpoint":"https://api.anthropic.com/v1", "environment":"ANTHROPIC_API_KEY", "protocol":"anthropic"},

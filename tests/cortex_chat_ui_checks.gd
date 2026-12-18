@@ -37,6 +37,15 @@ func run()->void:
 	await click(panel.get_node("%OpenChats"))
 	check(panel.get_node("%WorkspaceTabs").current_tab==0 and SIConfig.settings().experience().preset=="scene" and not brain.local_runtime.is_running(),"Chats shortcut opens a useful private conversation without launching inference")
 	var first:String=brain.conversations.active().id
+	panel.input_field.text="Return here"
+	await click(panel.get_node("%TemporaryChat"))
+	check(brain.conversations.temporary and panel.input_field.text=="" and panel.get_node("%ChatContext").text.contains("Temporary"),"Temporary opens an empty memory-only conversation")
+	panel.input_field.text="Discard this draft"
+	await shot("cortex-temporary")
+	panel.hide_panel()
+	panel.show_panel()
+	await process_frame;await process_frame
+	check(not brain.conversations.temporary and panel.input_field.text=="Return here" and brain.conversations.active().id==first,"closing Cortex discards the temporary draft and restores the original topic")
 	panel.input_field.text="A question I will finish later"
 	await click(panel.get_node("%NewChat"));var second:String=brain.conversations.active().id
 	check(first!=second and panel.input_field.text.is_empty() and panel.get_node("%ChatSelector").item_count==2,"actual New click creates a separate empty topic")
