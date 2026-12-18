@@ -4,7 +4,11 @@ permissions:
   contents: read
 jobs:
   desktop:
-    name: Linux software Vulkan (disabled and native 4x MSAA)
+    name: Linux software Vulkan (${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [renderer, loading, composition, placement, cortex, cortex-layout, mixed-scene, editing, controls]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -19,67 +23,87 @@ jobs:
           use-dotnet: false
           include-templates: false
       - name: Source and report integrity
+        if: matrix.suite == 'renderer'
         run: |
           python tools/check_source.py
           python tools/audit_status.py --check
           python tools/generate_credits.py --check
-      - name: Headless source qualification
+      - name: Import isolated project and check core
+        run: python tools/run_checks.py --godot godot --candidate /tmp/gs-ci
+      - name: Headless Cortex qualification
+        if: matrix.suite == 'renderer'
         run: |
-          python tools/run_checks.py --godot godot --candidate /tmp/gs-ci
           python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --script res://tests/cortex_settings_checks.gd
           python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --script res://tests/cortex_presets_checks.gd
           python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --script res://tests/cortex_transport_checks.gd
           python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --script res://tests/cortex_conversation_checks.gd
       - name: Provider transport lifecycle (local synthetic server)
+        if: matrix.suite == 'renderer'
         run: python tools/check_provider_network.py --godot godot --project /tmp/gs-ci
       - name: Install software Vulkan and display
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers xvfb
       - name: Vulkan rendering and lifecycle
         shell: bash
+        env:
+          GROUP: ${{ matrix.suite }}
         run: |
           export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -iname '*lvp*' | head -1)"
           test -n "$VK_ICD_FILENAMES"
-          xvfb-run -a python tools/run_checks.py --godot godot --main-smoke --skip-native --gpu --resolution 1142x648 --timeout 300
-          for suite in startup_checks camera_lifecycle_checks gpu_checks lifecycle_checks rendering_checks migration_recovery_checks spatial_checks selection_color_checks color_transform_checks studio_checks hybrid_checks shadow_checks; do
-            xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --timeout 300 --script "res://tests/$suite.gd"
-          done
-          for suite in loading_gpu_checks loading_checkpoint_checks loading_parallel_checks loading_scheduler_checks loading_cache_checks; do
-            xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --timeout 300 --script "res://tests/$suite.gd"
-          done
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1142x648 --script res://tests/loading_progressive_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1142x648 --script res://tests/composition_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1142x648 --script res://tests/composition_lifecycle_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 960x648 --script res://tests/grid_shadow_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1142x648 --script res://tests/ui_scale_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1908x960 --script res://tests/ui_scale_checks.gd
-          for resolution in 1142x648 1908x960; do
-            for suite in launcher_drag_checks placement_checks; do
-              xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution "$resolution" --script "res://tests/$suite.gd"
-            done
-          done
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1142x648 --script res://tests/placement_routes_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1142x648 --script res://tests/environment_import_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1142x648 --script res://tests/sky_controls_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1142x648 --script res://tests/cortex_ui_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1142x648 --script res://tests/cortex_presets_ui_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1142x648 --script res://tests/cortex_chat_ui_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1908x960 --script res://tests/cortex_layout_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1142x648 --script res://tests/import_mode_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1142x648 --script res://tests/mixed_scene_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1142x648 --script res://tests/mesh_debug_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1142x648 --script res://tests/model_navigation_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1142x648 --script res://tests/solid_edit_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1142x648 --script res://tests/native_gizmo_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1142x648 --script res://tests/ui_polish_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1908x960 --script res://tests/ui_polish_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1142x648 --script res://tests/gizmo_preferences_checks.gd
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1142x648 --script res://tests/gizmo_preferences_checks.gd --test-arg=--reopen
-          python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --script res://tests/motion_preparation_checks.gd
-          python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --script res://tests/motion_preparation_checks.gd --test-arg=--warm
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --resolution 1142x648 --script res://tests/mixed_occlusion_checks.gd
-          python tools/make_spatial_fixture.py /tmp/spatial-ci.ply --count 40000
-          xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu --script res://tests/spatial_async_checks.gd --test-arg /tmp/spatial-ci.ply --test-arg 40000
+          run_suite() {
+            local resolution="$1" suite="$2" timeout=300
+            shift 2
+            # Full-size viewports on CPU Vulkan can take several seconds per frame.
+            if [[ "$resolution" == 1908x960 ]]; then timeout=900; fi
+            echo "::group::$suite at $resolution"
+            xvfb-run -a python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --disable-msaa --gpu \
+              --resolution "$resolution" --timeout "$timeout" --script "res://tests/${suite}_checks.gd" "$@"
+            echo "::endgroup::"
+          }
+          case "$GROUP" in
+            renderer)
+              xvfb-run -a python tools/run_checks.py --godot godot --main-smoke --skip-native --gpu --resolution 1142x648 --timeout 300
+              for suite in startup camera_lifecycle gpu lifecycle rendering migration_recovery spatial selection_color color_transform studio hybrid shadow; do
+                run_suite 64x64 "$suite"
+              done
+              python tools/make_spatial_fixture.py /tmp/spatial-ci.ply --count 40000
+              run_suite 64x64 spatial_async --test-arg /tmp/spatial-ci.ply --test-arg 40000
+              ;;
+            loading)
+              for suite in loading_gpu loading_checkpoint loading_parallel loading_scheduler loading_cache; do run_suite 64x64 "$suite"; done
+              run_suite 1142x648 loading_progressive
+              run_suite 960x648 grid_shadow
+              ;;
+            composition)
+              for suite in composition composition_lifecycle import_mode environment_import; do run_suite 1142x648 "$suite"; done
+              ;;
+            placement)
+              for resolution in 1142x648 1908x960; do
+                for suite in ui_scale launcher_drag placement; do run_suite "$resolution" "$suite"; done
+              done
+              run_suite 1142x648 placement_routes
+              ;;
+            cortex)
+              for suite in sky_controls cortex_ui cortex_presets_ui cortex_chat_ui; do run_suite 1142x648 "$suite"; done
+              ;;
+            cortex-layout)
+              run_suite 1908x960 cortex_layout
+              ;;
+            mixed-scene)
+              for suite in mixed_scene mesh_debug model_navigation mixed_occlusion; do run_suite 1142x648 "$suite"; done
+              ;;
+            editing)
+              for suite in solid_edit native_gizmo gizmo_preferences; do run_suite 1142x648 "$suite"; done
+              run_suite 1142x648 gizmo_preferences --test-arg=--reopen
+              python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --script res://tests/motion_preparation_checks.gd
+              python tools/run_checks.py --godot godot --candidate /tmp/gs-ci --skip-import --script res://tests/motion_preparation_checks.gd --test-arg=--warm
+              ;;
+            controls)
+              for resolution in 1142x648 1908x960; do run_suite "$resolution" ui_polish; done
+              ;;
+            *) exit 2 ;;
+          esac
       - name: Native software MSAA depth (runtime selects supported 4x)
+        if: matrix.suite == 'renderer'
         shell: bash
         run: |
           export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -iname '*lvp*' | head -1)"
@@ -88,7 +112,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: linux-godot-logs
+          name: linux-godot-logs-${{ matrix.suite }}
           path: /tmp/gs-ci/.godot
           include-hidden-files: true
           retention-days: 7
